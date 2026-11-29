@@ -11,6 +11,38 @@ const formatearEstadoHistorial = (estadoRaw) => {
   return estadoRaw || 'Recibido';
 };
 
+const obtenerNombrePlatilloHistorial = (pedido) => {
+  const detalles = Array.isArray(pedido?.detalles) && pedido.detalles.length > 0
+    ? pedido.detalles
+    : Array.isArray(pedido?.items) && pedido.items.length > 0
+    ? pedido.items
+    : [];
+
+  if (detalles.length > 0) {
+    const nombres = detalles
+      .map((d) => {
+        const nombre = String(
+          d?.nombreProducto || d?.NombreProducto || d?.nombre || d?.producto || ''
+        ).trim();
+        if (!nombre) return '';
+        const cant = Number(d?.cantidad || 0);
+        return cant > 1 ? `${cant}x ${nombre}` : nombre;
+      })
+      .filter(Boolean);
+
+    if (nombres.length > 0) {
+      return nombres.join(', ');
+    }
+  }
+
+  const directo = String(
+    pedido?.nombrePlatillo || pedido?.platillo || pedido?.resumenPlatillos || ''
+  ).trim();
+  if (directo) return directo;
+
+  return pedido?.nombreComercio || 'Platillo del menú';
+};
+
 function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, onCalificacionGuardada, temaClaro = false }) {
   const [historial, setHistorial] = useState([]);
   const [busqueda, setBusqueda] = useState('');
@@ -69,7 +101,8 @@ function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, 
         estado: item.estado,
         total: Number(item.total || 0),
         fechaCreacion: item.fechaCreacion,
-        nombreComercio: item.nombreComercio
+        nombreComercio: item.nombreComercio,
+        platillo: obtenerNombrePlatilloHistorial(item)
       }))
     );
   };
@@ -188,7 +221,7 @@ function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, 
           fechaCreacion: p.fechaCreacion || previo.fechaCreacion || new Date().toISOString(),
           calificacion: p.calificacion ?? previo.calificacion ?? null,
           comentarioCalificacion: p.comentarioCalificacion ?? previo.comentarioCalificacion ?? '',
-          detalles: p.detalles || previo.detalles || []
+          detalles: (Array.isArray(p.detalles) && p.detalles.length > 0) ? p.detalles : (previo.detalles || [])
         });
       });
 
@@ -257,9 +290,14 @@ function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, 
     }
   };
 
-  const historialFiltrado = historial.filter((item) =>
-    (item.nombreComercio || '').toLowerCase().includes(busqueda.toLowerCase())
-  );
+  const historialFiltrado = historial.filter((item) => {
+    const q = busqueda.toLowerCase();
+    const platilloStr = obtenerNombrePlatilloHistorial(item).toLowerCase();
+    return (
+      (item.nombreComercio || '').toLowerCase().includes(q) ||
+      platilloStr.includes(q)
+    );
+  });
 
   const abrirRestauranteDesdePedido = (item) => {
     const comercioEncontrado = (comerciosRef.current || []).find(
@@ -296,7 +334,6 @@ function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, 
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
-      
           {onVolver && (
             <button
               type="button"
@@ -315,7 +352,7 @@ function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, 
           type="text"
           value={busqueda}
           onChange={(e) => setBusqueda(e.target.value)}
-          placeholder="Buscar restaurante en tu historial..."
+          placeholder="Buscar restaurante o platillo en tu historial..."
           className="w-full bg-transparent text-xs text-white placeholder:text-sky-200/80 focus:outline-none font-semibold"
         />
       </div>
@@ -353,6 +390,7 @@ function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, 
           {historialFiltrado.map((item) => {
             const estadoUpper = String(item.estado || 'RECIBIDO').toUpperCase().trim();
             const estadoTexto = formatearEstadoHistorial(item.estado);
+            const nombrePlatillo = obtenerNombrePlatilloHistorial(item);
 
             return (
               <div
@@ -361,11 +399,11 @@ function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, 
               >
                 <div className="space-y-2.5">
                   <div className="flex justify-between items-center gap-2">
-                    <span className="font-mono text-[10px] font-bold text-amber-200 bg-[#070e14] border border-white/15 px-2.5 py-0.5 rounded-full">
-                      {item.idVisual}
+                    <span className="text-xs font-black text-amber-200 bg-[#070e14] border border-amber-400/30 px-2.5 py-0.5 rounded-full truncate">
+                      🍔 {nombrePlatillo}
                     </span>
                     <span
-                      className={`text-[10px] px-2.5 py-0.5 rounded-md font-extrabold ${
+                      className={`text-[10px] px-2.5 py-0.5 rounded-md font-extrabold shrink-0 ${
                         estadoUpper === 'COMPLETADO' || estadoUpper === 'ENTREGADO'
                           ? 'bg-emerald-500 text-white shadow-[0_0_10px_rgba(16,185,129,0.6)]'
                           : estadoUpper === 'CANCELADO'
@@ -479,7 +517,7 @@ function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, 
           <div className="neon-amber-card bg-[#0e1b26] rounded-2xl max-w-md w-full p-6 space-y-4 text-slate-100">
             <div className="flex justify-between items-start border-b border-white/10 pb-3">
               <div>
-                <span className="text-[10px] font-mono font-bold text-amber-300">{pedidoDetalle.idVisual}</span>
+                <span className="text-[10px] font-mono font-bold text-amber-300">{obtenerNombrePlatilloHistorial(pedidoDetalle)}</span>
                 <h3 className="text-base font-black text-white mt-0.5">{pedidoDetalle.nombreComercio}</h3>
               </div>
               <button

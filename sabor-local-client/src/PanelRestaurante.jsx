@@ -9,6 +9,7 @@ import {
 
 const EVENTO_PROMOCIONES_CAMBIADAS = 'saborlocal:promociones_cambiadas';
 const EVENTO_BANCO_CAMBIADO = 'saborlocal:banco_cambiado';
+const EVENTO_FOTOS_PLATILLOS_CAMBIADAS = 'saborlocal:fotos_platillos_cambiadas';
 
 const leerPromocionesComercio = (claveId) => {
   try {
@@ -149,6 +150,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [mensaje, setMensaje] = useState(null);
+  const timerMensajeRef = useRef(null);
   const [confirmarEliminarPlatillo, setConfirmarEliminarPlatillo] = useState(null);
   const [confirmarCerrarCaja, setConfirmarCerrarCaja] = useState(false);
 
@@ -218,10 +220,19 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     ? 'bg-[#f0ece3] border-slate-200 text-slate-950'
     : 'bg-[#070e14] border-white/10 text-slate-100';
 
-  const mostrarMensaje = (texto) => {
+  const mostrarMensaje = (texto, duracionMs = 3500) => {
     setMensaje(texto);
-    setTimeout(() => setMensaje(null), 4500);
+    clearTimeout(timerMensajeRef.current);
+    timerMensajeRef.current = setTimeout(() => {
+      setMensaje(null);
+    }, duracionMs);
   };
+
+  useEffect(() => {
+    return () => {
+      clearTimeout(timerMensajeRef.current);
+    };
+  }, []);
 
   const persistirPortadaLocal = (urlPortada, nombreActual = tituloNegocio) => {
     try {
@@ -255,6 +266,16 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       } catch {
         // Ignorar error local
       }
+      window.dispatchEvent(
+        new CustomEvent(EVENTO_FOTOS_PLATILLOS_CAMBIADAS, {
+          detail: {
+            comercioId: idReal,
+            platilloId: String(idPlatillo),
+            imagenUrl: urlImagen || '',
+            fotosPlatillos: siguiente
+          }
+        })
+      );
       return siguiente;
     });
   };
@@ -393,8 +414,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       // Queda guardado localmente si el endpoint aún no existe
     }
 
-    setMensaje(`Modalidad actualizada: ${obtenerEtiquetaModalidad(nuevaModalidad)}.`);
-    setTimeout(() => setMensaje(null), 3500);
+    mostrarMensaje(`Modalidad actualizada: ${obtenerEtiquetaModalidad(nuevaModalidad)}.`, 3500);
   };
 
   useEffect(() => {
@@ -438,11 +458,10 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
 
       setGuardandoBanco(false);
       setBancoGuardadoFeedback(true);
-      setMensaje("🏦 Datos bancarios actualizados correctamente para tus clientes.");
+      mostrarMensaje("🏦 Datos bancarios actualizados correctamente para tus clientes.", 3500);
       setTimeout(() => {
         setBancoGuardadoFeedback(false);
       }, 2000);
-      setTimeout(() => setMensaje(null), 4000);
     }, 450);
   };
 
@@ -475,7 +494,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       );
       persistirPromociones(actualizada);
       setEditandoPromoId(null);
-      setMensaje("🔥 Promoción actualizada.");
+      mostrarMensaje("🔥 Promoción actualizada.", 3500);
     } else {
       const nuevaPromo = {
         id: `promo-${Date.now()}`,
@@ -485,7 +504,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
         disponible: Boolean(promoForm.disponible)
       };
       persistirPromociones([nuevaPromo, ...promociones]);
-      setMensaje("🔥 Promoción publicada para tus clientes.");
+      mostrarMensaje("🔥 Promoción publicada para tus clientes.", 3500);
     }
 
     setPromoForm({
@@ -494,7 +513,6 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       precioPromo: '',
       disponible: true
     });
-    setTimeout(() => setMensaje(null), 3500);
   };
 
   const iniciarEdicionPromo = (promo) => {
@@ -522,8 +540,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       p.id === promoId ? { ...p, disponible: !p.disponible } : p
     );
     persistirPromociones(actualizada);
-    setMensaje("🔄 Estado de la promoción actualizado.");
-    setTimeout(() => setMensaje(null), 3500);
+    mostrarMensaje("🔄 Estado de la promoción actualizado.", 3500);
   };
 
   const eliminarPromocion = (promoId) => {
@@ -532,8 +549,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       cancelarEdicionPromo();
     }
     persistirPromociones(actualizada);
-    setMensaje("🗑️ Promoción eliminada.");
-    setTimeout(() => setMensaje(null), 3500);
+    mostrarMensaje("🗑️ Promoción eliminada.", 3500);
   };
 
   const cargarDatosRestaurante = async () => {
@@ -621,7 +637,8 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       mostrarMensaje(
         abrir
           ? "🟢 ¡Ventas iniciadas! Tu restaurante ya aparece ABIERTO para los clientes."
-          : "🔒 Caja cerrada. Ingresos del día reiniciados y restaurante marcado como CERRADO."
+          : "🔒 Caja cerrada. Ingresos del día reiniciados y restaurante marcado como CERRADO.",
+        4000
       );
       cargarDatosRestaurante();
     } catch (err) {
@@ -705,7 +722,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
         portadaUrl: configRestaurante.portadaUrl || ''
       });
       persistirPortadaLocal(configRestaurante.portadaUrl || '');
-      mostrarMensaje("🏪 Perfil, portada, horarios, envío y logo guardados correctamente.");
+      mostrarMensaje("🏪 Perfil, portada, horarios, envío y logo guardados correctamente.", 3500);
       cargarDatosRestaurante();
     } catch (err) {
       console.error("Error al guardar configuración:", err);
@@ -740,7 +757,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
           id: editandoId
         });
         persistirFotoPlatilloLocal(editandoId, formData.imagenUrl || '');
-        setMensaje("Platillo actualizado exitosamente.");
+        mostrarMensaje("Platillo actualizado exitosamente.", 3500);
         setEditandoId(null);
       } else {
         const res = await api.post('/productos', payload);
@@ -748,7 +765,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
         if (nuevoId) {
           persistirFotoPlatilloLocal(nuevoId, formData.imagenUrl || '');
         }
-        setMensaje("Platillo agregado al menú.");
+        mostrarMensaje("Platillo agregado al menú.", 3500);
       }
 
       setFormData({ nombre: '', descripcion: '', precio: '', disponible: true, imagenUrl: '' });
@@ -784,8 +801,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     try {
       await api.delete(`/productos/${id}`);
       persistirFotoPlatilloLocal(id, '');
-      setMensaje(`Platillo '${nombre}' eliminado del menú.`);
-      setTimeout(() => setMensaje(null), 3500);
+      mostrarMensaje(`Platillo '${nombre}' eliminado del menú.`, 3500);
       cargarDatosRestaurante();
     } catch {
       setError("No se pudo eliminar el producto.");

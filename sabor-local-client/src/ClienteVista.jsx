@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import api from './ApiClient';
 import {
   obtenerEtiquetaModalidad,
@@ -9,6 +9,7 @@ import {
 const DURACION_ENTREGADO_MS = 15000;
 const EVENTO_PROMOCIONES_CAMBIADAS = 'saborlocal:promociones_cambiadas';
 const EVENTO_BANCO_CAMBIADO = 'saborlocal:banco_cambiado';
+const EVENTO_FOTOS_PLATILLOS_CAMBIADAS = 'saborlocal:fotos_platillos_cambiadas';
 const CLAVE_PEDIDOS_ACTIVOS = 'saborlocal_pedidos_activos';
 const CLAVE_PEDIDOS_OCULTOS = 'saborlocal_pedidos_completados_ocultos';
 
@@ -341,9 +342,31 @@ function ClienteVista({
     };
   }, []);
 
-  useEffect(() => {
-    setFotosPlatillos(leerFotosPlatillosGuardadas(comercioId));
+  const sincronizarFotosPlatillos = useCallback((evento) => {
+    if (!comercioId) return;
+    const detalle = evento?.detail;
+    if (detalle && Number(detalle.comercioId) === Number(comercioId) && detalle.fotosPlatillos) {
+      setFotosPlatillos((prev) =>
+        JSON.stringify(prev) === JSON.stringify(detalle.fotosPlatillos) ? prev : detalle.fotosPlatillos
+      );
+      return;
+    }
+    const leidas = leerFotosPlatillosGuardadas(comercioId);
+    setFotosPlatillos((prev) =>
+      JSON.stringify(prev) === JSON.stringify(leidas) ? prev : leidas
+    );
   }, [comercioId]);
+
+  useEffect(() => {
+    sincronizarFotosPlatillos();
+    window.addEventListener(EVENTO_FOTOS_PLATILLOS_CAMBIADAS, sincronizarFotosPlatillos);
+    window.addEventListener('storage', sincronizarFotosPlatillos);
+
+    return () => {
+      window.removeEventListener(EVENTO_FOTOS_PLATILLOS_CAMBIADAS, sincronizarFotosPlatillos);
+      window.removeEventListener('storage', sincronizarFotosPlatillos);
+    };
+  }, [sincronizarFotosPlatillos]);
 
   useEffect(() => {
     const sincronizarModalidad = () => {
@@ -436,12 +459,19 @@ function ClienteVista({
   enLineaRef.current = enLinea;
 
   const estaAbierto = comercio?.estaAbierto !== false;
+  const carritoInhabilitadoPorCierre = enLinea && !estaAbierto;
   const envioGratis = comercio?.envioGratis !== false || !(Number(comercio?.costoEnvio) > 0);
   const costoEnvio = envioGratis ? 0 : Number(comercio?.costoEnvio || 0);
   const modalidadUpper = String(modalidadComercio || 'LOCAL_Y_DOMICILIO').toUpperCase().trim();
   const esSoloLocal = modalidadUpper === 'SOLO_LOCAL';
   const permiteRecoger = modalidadUpper === 'DOMICILIO_Y_RECOGER';
   const etiquetaModalidad = obtenerEtiquetaModalidad(modalidadUpper);
+
+  useEffect(() => {
+    if (carritoInhabilitadoPorCierre && modalCheckout) {
+      setModalCheckout(false);
+    }
+  }, [carritoInhabilitadoPorCierre, modalCheckout]);
 
   const [nombreCliente, setNombreCliente] = useState(() => {
     try {
@@ -489,6 +519,13 @@ function ClienteVista({
   const abrirModalCheckout = () => {
     if (esSoloLocal) {
       mostrarNotificacion('Este restaurante no cuenta con servicio a domicilio.', 'aviso');
+      return;
+    }
+    if (carritoInhabilitadoPorCierre) {
+      mostrarNotificacion(
+        'Por el momento este negocio se encuentra cerrado; se restablecerán los pedidos cuando se encuentre abierto.',
+        'aviso'
+      );
       return;
     }
     limpiarFormularioCheckout();
@@ -578,101 +615,110 @@ function ClienteVista({
     };
   }, [comercioId]);
 
-  useEffect(() => {
-    if (!comercioId) return;
+  const cargarProductosDelComercio = useCallback(async ({ canceladoRef = { current: false } } = {}) => {
+    if (!comercioId || cargandoMenuRef.current) return;
+    cargandoMenuRef.current = true;
 
-    let cancelado = false;
+    const cacheGuardada = localStorage.getItem(`cache_menu_${comercioId}`);
+    if (productosRef.current.length === 0 && !cacheGuardada) {
+      setLoading(true);
+    }
 
-    const cargarProductosDelComercio = async () => {
-      if (cargandoMenuRef.current) return;
-      cargandoMenuRef.current = true;
-
-      const cacheGuardada = localStorage.getItem(`cache_menu_${comercioId}`);
-      if (productosRef.current.length === 0 && !cacheGuardada) {
-        setLoading(true);
+    if (!navigator.onLine) {
+      onPerderConexionRef.current();
+      if (cacheGuardada && !canceladoRef.current) {
+        setProductos((prev) => {
+          const parsed = JSON.parse(cacheGuardada);
+          return JSON.stringify(prev) === JSON.stringify(parsed) ? prev : parsed;
+        });
+        setError(null);
+      } else if (!canceladoRef.current && productosRef.current.length === 0) {
+        setError('No hay menú guardado previamente para este comercio en modo sin conexión.');
       }
+      if (!canceladoRef.current) setLoading(false);
+      cargandoMenuRef.current = false;
+      return;
+    }
 
-      if (!navigator.onLine) {
+    try {
+      const res = await api.get(`/productos/comercio/${comercioId}`, {
+        timeout: 2500,
+        headers: { 'Cache-Control': 'no-cache' }
+      });
+      if (canceladoRef.current) return;
+      onRecuperarConexionRef.current();
+      let listaFinal = [];
+      if (Array.isArray(res?.data) && res.data.length > 0) {
+        listaFinal = res.data;
+      } else {
+        const resGeneral = await api.get('/productos', {
+          timeout: 2500,
+          headers: { 'Cache-Control': 'no-cache' }
+        });
+        if (canceladoRef.current) return;
+        listaFinal = (resGeneral?.data || []).filter(
+          (p) => p.tenantId === comercioId || p.tenantId === 1 || !p.tenantId
+        );
+      }
+      setProductos((prev) =>
+        JSON.stringify(prev) === JSON.stringify(listaFinal) ? prev : listaFinal
+      );
+      guardarEnDirectorioOffline(comercioRef.current, listaFinal);
+      setError(null);
+    } catch {
+      try {
+        const resGeneral = await api.get('/productos', {
+          timeout: 2500,
+          headers: { 'Cache-Control': 'no-cache' }
+        });
+        if (canceladoRef.current) return;
+        onRecuperarConexionRef.current();
+        const datosGen = Array.isArray(resGeneral?.data) ? resGeneral.data : [];
+        setProductos((prev) =>
+          JSON.stringify(prev) === JSON.stringify(datosGen) ? prev : datosGen
+        );
+        guardarEnDirectorioOffline(comercioRef.current, datosGen);
+        setError(null);
+      } catch {
+        if (canceladoRef.current) return;
         onPerderConexionRef.current();
-        if (cacheGuardada && !cancelado) {
+        if (cacheGuardada) {
           setProductos((prev) => {
             const parsed = JSON.parse(cacheGuardada);
             return JSON.stringify(prev) === JSON.stringify(parsed) ? prev : parsed;
           });
           setError(null);
-        } else if (!cancelado && productosRef.current.length === 0) {
-          setError('No hay menú guardado previamente para este comercio en modo sin conexión.');
+        } else if (productosRef.current.length === 0) {
+          setError('No se pudo cargar el menú de este comercio.');
         }
-        if (!cancelado) setLoading(false);
-        cargandoMenuRef.current = false;
-        return;
       }
+    } finally {
+      cargandoMenuRef.current = false;
+      if (!canceladoRef.current) setLoading(false);
+    }
+  }, [comercioId]);
 
-      try {
-        const res = await api.get(`/productos/comercio/${comercioId}`, {
-          timeout: 2500,
-          headers: { 'Cache-Control': 'no-cache' }
-        });
-        if (cancelado) return;
-        onRecuperarConexionRef.current();
-        let listaFinal = [];
-        if (Array.isArray(res?.data) && res.data.length > 0) {
-          listaFinal = res.data;
-        } else {
-          const resGeneral = await api.get('/productos', {
-            timeout: 2500,
-            headers: { 'Cache-Control': 'no-cache' }
-          });
-          if (cancelado) return;
-          listaFinal = (resGeneral?.data || []).filter(
-            (p) => p.tenantId === comercioId || p.tenantId === 1 || !p.tenantId
-          );
-        }
-        setProductos((prev) =>
-          JSON.stringify(prev) === JSON.stringify(listaFinal) ? prev : listaFinal
-        );
-        guardarEnDirectorioOffline(comercioRef.current, listaFinal);
-        setError(null);
-      } catch {
-        try {
-          const resGeneral = await api.get('/productos', {
-            timeout: 2500,
-            headers: { 'Cache-Control': 'no-cache' }
-          });
-          if (cancelado) return;
-          onRecuperarConexionRef.current();
-          const datosGen = Array.isArray(resGeneral?.data) ? resGeneral.data : [];
-          setProductos((prev) =>
-            JSON.stringify(prev) === JSON.stringify(datosGen) ? prev : datosGen
-          );
-          guardarEnDirectorioOffline(comercioRef.current, datosGen);
-          setError(null);
-        } catch {
-          if (cancelado) return;
-          onPerderConexionRef.current();
-          if (cacheGuardada) {
-            setProductos((prev) => {
-              const parsed = JSON.parse(cacheGuardada);
-              return JSON.stringify(prev) === JSON.stringify(parsed) ? prev : parsed;
-            });
-            setError(null);
-          } else if (productosRef.current.length === 0) {
-            setError('No se pudo cargar el menú de este comercio.');
-          }
-        }
-      } finally {
-        cargandoMenuRef.current = false;
-        if (!cancelado) setLoading(false);
-      }
+  useEffect(() => {
+    if (!comercioId) return;
+
+    const canceladoRef = { current: false };
+    cargarProductosDelComercio({ canceladoRef });
+
+    const alActualizarFotos = () => {
+      sincronizarFotosPlatillos();
+      cargarProductosDelComercio({ canceladoRef });
     };
 
-    cargarProductosDelComercio();
+    window.addEventListener(EVENTO_FOTOS_PLATILLOS_CAMBIADAS, alActualizarFotos);
+    window.addEventListener('storage', alActualizarFotos);
 
     return () => {
-      cancelado = true;
+      canceladoRef.current = true;
       cargandoMenuRef.current = false;
+      window.removeEventListener(EVENTO_FOTOS_PLATILLOS_CAMBIADAS, alActualizarFotos);
+      window.removeEventListener('storage', alActualizarFotos);
     };
-  }, [comercioId]);
+  }, [comercioId, cargarProductosDelComercio, sincronizarFotosPlatillos]);
 
   const persistirPedidoActivoEnStorage = (pedidoObj) => {
     try {
@@ -930,7 +976,10 @@ function ClienteVista({
       return;
     }
     if (enLinea && !estaAbierto) {
-      mostrarNotificacion('Este restaurante se encuentra cerrado en este momento.', 'aviso');
+      mostrarNotificacion(
+        'Por el momento este negocio se encuentra cerrado; se restablecerán los pedidos cuando se encuentre abierto.',
+        'aviso'
+      );
       return;
     }
 
@@ -957,6 +1006,13 @@ function ClienteVista({
 
   const agregarPromoAlCarrito = (promo) => {
     if (!promo?.disponible || esSoloLocal) return;
+    if (enLinea && !estaAbierto) {
+      mostrarNotificacion(
+        'Por el momento este negocio se encuentra cerrado; se restablecerán los pedidos cuando se encuentre abierto.',
+        'aviso'
+      );
+      return;
+    }
     const precioFinal =
       promo.precioPromo !== null && promo.precioPromo !== undefined ? Number(promo.precioPromo) : 0;
     const itemPromo = {
@@ -971,7 +1027,7 @@ function ClienteVista({
   };
 
   const cambiarCantidad = (id, delta) => {
-    if (esSoloLocal) return;
+    if (esSoloLocal || carritoInhabilitadoPorCierre) return;
     setCarrito((prev) =>
       (Array.isArray(prev) ? prev : [])
         .map((item) => {
@@ -1008,7 +1064,7 @@ function ClienteVista({
     return total.toFixed(2);
   };
 
-  const totalCantidadCarrito = esSoloLocal
+  const totalCantidadCarrito = esSoloLocal || carritoInhabilitadoPorCierre
     ? 0
     : carrito.reduce((acc, item) => acc + Number(item.cantidad || 0), 0);
 
@@ -1151,7 +1207,10 @@ function ClienteVista({
       return;
     }
     if (!estaAbierto) {
-      mostrarNotificacion('Este restaurante acaba de cerrar sus ventas por hoy.', 'aviso');
+      mostrarNotificacion(
+        'Por el momento este negocio se encuentra cerrado; se restablecerán los pedidos cuando se encuentre abierto.',
+        'aviso'
+      );
       return;
     }
 
@@ -1267,8 +1326,8 @@ function ClienteVista({
     return (
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {productos.map((prod) => {
-          const puedeAgregarProd = !esSoloLocal && enLinea;
-          const fotoProd = prod.imagenUrl || prod.ImagenUrl || fotosPlatillos[String(prod.id)] || '';
+          const puedeAgregarProd = !esSoloLocal && enLinea && estaAbierto;
+          const fotoProd = fotosPlatillos[String(prod.id)] || prod.imagenUrl || prod.ImagenUrl || '';
           return (
             <div
               key={prod.id}
@@ -1280,9 +1339,6 @@ function ClienteVista({
             >
               <div className="space-y-2">
                 <div className="icon-3d-pod relative h-32 w-full rounded-xl overflow-hidden flex items-center justify-center">
-                  <span className="absolute top-2 left-2 z-10 bg-emerald-500 text-white text-[9px] font-black px-2 py-0.5 rounded-md uppercase shadow-[0_0_10px_rgba(16,185,129,0.7)]">
-                    ABIERTO
-                  </span>
                   {fotoProd ? (
                     <img
                       src={fotoProd}
@@ -1315,7 +1371,7 @@ function ClienteVista({
                       : 'bg-slate-700/80 text-slate-400 cursor-not-allowed'
                   }`}
                 >
-                  {esSoloLocal ? 'Solo local' : 'Agregar +'}
+                  {esSoloLocal ? 'Solo local' : carritoInhabilitadoPorCierre ? 'Cerrado' : 'Agregar +'}
                 </button>
               </div>
             </div>
@@ -1328,7 +1384,7 @@ function ClienteVista({
             promo.precioPromo !== null &&
             promo.precioPromo !== undefined &&
             !Number.isNaN(Number(promo.precioPromo));
-          const puedeAgregar = !esSoloLocal && estaDisponible && tienePrecio && enLinea;
+          const puedeAgregar = !esSoloLocal && estaDisponible && tienePrecio && enLinea && estaAbierto;
 
           return (
             <div
@@ -1388,7 +1444,7 @@ function ClienteVista({
                         : 'bg-slate-700/80 text-slate-400 cursor-not-allowed'
                     }`}
                   >
-                    {estaDisponible ? 'Agregar +' : 'Agotada'}
+                    {carritoInhabilitadoPorCierre ? 'Cerrado' : estaDisponible ? 'Agregar +' : 'Agotada'}
                   </button>
                 )}
               </div>
@@ -1397,7 +1453,19 @@ function ClienteVista({
         })}
       </div>
     );
-  }, [productos, promociones, fotosPlatillos, esSoloLocal, enLinea, temaClaro]);
+  }, [productos, promociones, fotosPlatillos, esSoloLocal, enLinea, estaAbierto, carritoInhabilitadoPorCierre, temaClaro]);
+
+  const etiquetaEstadoComercio = !enLinea
+    ? 'GUARDADO'
+    : estaAbierto
+    ? 'ABIERTO'
+    : 'CERRADO';
+
+  const claseEstadoComercio = !enLinea
+    ? 'bg-amber-500 text-slate-950 shadow-[0_0_12px_rgba(245,158,11,0.65)]'
+    : estaAbierto
+    ? 'bg-emerald-500 text-white shadow-[0_0_12px_rgba(16,185,129,0.65)]'
+    : 'bg-rose-600 text-white shadow-[0_0_12px_rgba(225,29,72,0.65)]';
 
   return (
     <div className={`max-w-5xl mx-auto space-y-5 pb-10 ${temaClaro ? 'text-slate-950' : 'text-slate-100'}`}>
@@ -1468,8 +1536,8 @@ function ClienteVista({
       }`}>
         <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-block bg-emerald-500 text-white px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider shadow-[0_0_12px_rgba(16,185,129,0.65)]">
-              {enLinea ? 'ABIERTO' : 'GUARDADO'}
+            <span className={`inline-block px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider ${claseEstadoComercio}`}>
+              {etiquetaEstadoComercio}
             </span>
             <span className={`inline-block px-2.5 py-0.5 rounded-md text-[10px] font-extrabold border ${
               temaClaro
@@ -1522,30 +1590,6 @@ function ClienteVista({
           )}
         </div>
       </div>
-
-      {enLinea && !estaAbierto && (
-        <div className={`px-4 py-3 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 border ${
-          temaClaro
-            ? 'bg-red-100 border-red-400 text-red-950'
-            : 'bg-red-500/15 border-red-400/50 text-red-200 shadow-[0_0_16px_rgba(239,68,68,0.2)]'
-        }`}>
-          <div className="space-y-0.5">
-            <p className={`text-xs font-black flex items-center gap-2 ${temaClaro ? 'text-red-950' : 'text-red-300'}`}>
-              <span>🔒</span> Este restaurante está cerrado en este momento
-            </p>
-            <p className={`text-[11px] leading-relaxed ${temaClaro ? 'text-red-900' : 'text-red-100/85'}`}>
-              Puedes consultar el menú y horarios ({comercio?.horarioAtencion || 'Lun - Dom: 9:00 AM - 10:00 PM'}). Los pedidos se habilitarán cuando inicie sus ventas.
-            </p>
-          </div>
-          <span className={`text-[10px] font-black px-2.5 py-1 rounded-xl self-start sm:self-center whitespace-nowrap border ${
-            temaClaro
-              ? 'bg-red-200 border-red-400 text-red-950'
-              : 'bg-red-500/25 border-red-400/35 text-red-200'
-          }`}>
-            Cerrado
-          </span>
-        </div>
-      )}
 
       {misPedidos.length > 0 && (
         <div className={`neon-amber-card p-4 rounded-2xl space-y-2.5 ${tTarjeta}`}>
@@ -1699,16 +1743,28 @@ function ClienteVista({
         </div>
 
         <div
-          aria-disabled={esSoloLocal}
+          aria-disabled={esSoloLocal || carritoInhabilitadoPorCierre}
           className={`neon-amber-card rounded-2xl sticky top-24 overflow-hidden ${tTarjeta} ${
-            esSoloLocal ? 'opacity-80' : ''
+            esSoloLocal || carritoInhabilitadoPorCierre ? 'opacity-85' : ''
           }`}
         >
-          <div className="neon-btn-orange px-4 py-3 flex items-center justify-between">
-            <h3 className="text-xs font-black text-white flex items-center gap-2">
-              <span>Tu pedido actual ({totalCantidadCarrito})</span>
+          <div
+            className={`px-4 py-3 flex items-center justify-between ${
+              carritoInhabilitadoPorCierre
+                ? temaClaro
+                  ? 'bg-slate-300 text-slate-800'
+                  : 'bg-[#1a2834] text-slate-300 border-b border-white/10'
+                : 'neon-btn-orange text-white'
+            }`}
+          >
+            <h3 className="text-xs font-black flex items-center gap-2">
+              <span>
+                {carritoInhabilitadoPorCierre
+                  ? 'Carrito inhabilitado'
+                  : `Tu pedido actual (${totalCantidadCarrito})`}
+              </span>
             </h3>
-            {!esSoloLocal && carrito.length > 0 && (
+            {!esSoloLocal && !carritoInhabilitadoPorCierre && carrito.length > 0 && (
               <button
                 type="button"
                 onClick={vaciarCarrito}
@@ -1720,7 +1776,22 @@ function ClienteVista({
           </div>
 
           <div className="p-4 space-y-3.5">
-            {esSoloLocal ? (
+            {carritoInhabilitadoPorCierre ? (
+              <div className={`border border-rose-400/35 rounded-xl p-4 text-center space-y-2 ${tSubCaja}`}>
+                <div className="icon-3d-pod w-14 h-14 rounded-2xl mx-auto flex items-center justify-center text-2xl opacity-80">
+                  🔒
+                </div>
+                <p className={`text-xs font-black ${temaClaro ? 'text-rose-800' : 'text-rose-300'}`}>
+                  Por el momento este negocio se encuentra cerrado.
+                </p>
+                <p className={`text-[11px] leading-relaxed ${tSecundario}`}>
+                  Se restablecerán los pedidos cuando se encuentre abierto.
+                </p>
+                <p className={`text-[10px] font-semibold ${tSuave}`}>
+                  Horario: {comercio?.horarioAtencion || 'Lun - Dom: 9:00 AM - 10:00 PM'}
+                </p>
+              </div>
+            ) : esSoloLocal ? (
               <div className={`border border-amber-400/35 rounded-xl p-4 text-center space-y-1.5 ${tSubCaja}`}>
                 <div className="icon-3d-pod w-14 h-14 rounded-2xl mx-auto flex items-center justify-center text-2xl opacity-75">
                   🛒
@@ -1797,9 +1868,9 @@ function ClienteVista({
                   <button
                     type="button"
                     onClick={abrirModalCheckout}
-                    disabled={!enLinea}
+                    disabled={!enLinea || !estaAbierto}
                     className={`w-full font-black py-2.5 rounded-full text-xs flex items-center justify-center gap-2 cursor-pointer ${
-                      enLinea
+                      enLinea && estaAbierto
                         ? 'neon-btn-orange text-white'
                         : 'bg-slate-700 text-slate-400 cursor-not-allowed'
                     }`}
@@ -1808,8 +1879,8 @@ function ClienteVista({
                       {!enLinea
                         ? 'Disponible al volver la conexión'
                         : !estaAbierto
-                          ? 'Restaurante cerrado'
-                          : 'Proceder al Pago →'}
+                        ? 'Negocio cerrado'
+                        : 'Proceder al Pago →'}
                     </span>
                   </button>
                 </div>
@@ -1819,7 +1890,7 @@ function ClienteVista({
         </div>
       </div>
 
-      {modalCheckout && !esSoloLocal && (
+      {modalCheckout && !esSoloLocal && !carritoInhabilitadoPorCierre && (
         <div
           onClick={cerrarModalCheckout}
           className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 z-50"
