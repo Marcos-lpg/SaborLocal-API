@@ -12,8 +12,51 @@ const EVENTO_BANCO_CAMBIADO = 'saborlocal:banco_cambiado';
 const CLAVE_PEDIDOS_ACTIVOS = 'saborlocal_pedidos_activos';
 const CLAVE_PEDIDOS_OCULTOS = 'saborlocal_pedidos_completados_ocultos';
 
+const leerFotosPlatillosGuardadas = (idCom) => {
+  if (!idCom) return {};
+  try {
+    const raw = localStorage.getItem(`saborlocal_fotos_platillos_${idCom}`) || '{}';
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
 const obtenerClavePedido = (pedido) =>
   String(pedido?.id ?? pedido?.Id ?? pedido?.pedidoId ?? pedido?.PedidoId ?? '').trim();
+
+const obtenerResumenPlatillosPedido = (pedido) => {
+  const detalles = Array.isArray(pedido?.detalles) && pedido.detalles.length > 0
+    ? pedido.detalles
+    : Array.isArray(pedido?.items) && pedido.items.length > 0
+    ? pedido.items
+    : [];
+
+  if (detalles.length > 0) {
+    const nombres = detalles
+      .map((d) => {
+        const nombre = String(
+          d?.nombreProducto || d?.NombreProducto || d?.nombre || d?.producto || ''
+        ).trim();
+        if (!nombre) return '';
+        const cant = Number(d?.cantidad || 0);
+        return cant > 1 ? `${cant}x ${nombre}` : nombre;
+      })
+      .filter(Boolean);
+
+    if (nombres.length > 0) {
+      return nombres.join(', ');
+    }
+  }
+
+  const directo = String(
+    pedido?.nombrePlatillo || pedido?.platillo || pedido?.resumenPlatillos || ''
+  ).trim();
+  if (directo) return directo;
+
+  return 'Platillo del menú';
+};
 
 const esEstadoCompletado = (estadoRaw) => {
   const st = String(estadoRaw || '').toUpperCase().trim();
@@ -128,6 +171,13 @@ const normalizarPedidoConTiempo = (pedido, previo = null, ahora = Date.now(), ma
   const estado = pedido?.estado ?? previo?.estado ?? 'RECIBIDO';
   const completado = esEstadoCompletado(estado);
 
+  const detallesResueltos =
+    Array.isArray(pedido?.detalles) && pedido.detalles.length > 0
+      ? pedido.detalles
+      : Array.isArray(previo?.detalles) && previo.detalles.length > 0
+      ? previo.detalles
+      : [];
+
   let entregadoEn = Number(pedido?.entregadoEn || previo?.entregadoEn || 0) || undefined;
   let ocultarCompletadoEn =
     Number(pedido?.ocultarCompletadoEn || previo?.ocultarCompletadoEn || 0) || undefined;
@@ -155,6 +205,7 @@ const normalizarPedidoConTiempo = (pedido, previo = null, ahora = Date.now(), ma
     ...pedido,
     id: pedido?.id ?? previo?.id,
     pedidoId: pedido?.pedidoId || previo?.pedidoId || (pedido?.id ? `ORD-${pedido.id}` : ''),
+    detalles: detallesResueltos,
     estado,
     ...(entregadoEn ? { entregadoEn } : {}),
     ...(ocultarCompletadoEn ? { ocultarCompletadoEn } : {}),
@@ -164,15 +215,58 @@ const normalizarPedidoConTiempo = (pedido, previo = null, ahora = Date.now(), ma
   };
 };
 
+const obtenerIdentificadorSesionCarrito = () => {
+  try {
+    const sesionRaw =
+      sessionStorage.getItem('saborlocal_sesion_tab') ||
+      localStorage.getItem('saborlocal_sesion_offline');
+    const sesionParsed = sesionRaw ? JSON.parse(sesionRaw) : null;
+    const baseId =
+      sesionParsed?.correo ||
+      sesionParsed?.telefono ||
+      sesionParsed?.nombre ||
+      'invitado';
+    return String(baseId).trim().toLowerCase() || 'invitado';
+  } catch {
+    return 'invitado';
+  }
+};
+
+const obtenerClaveCarrito = (idCom) => {
+  const usuarioKey = obtenerIdentificadorSesionCarrito();
+  return `carrito_comercio_${encodeURIComponent(usuarioKey)}_${String(idCom || 'sin_comercio')}`;
+};
+
+const leerCarritoGuardado = (idCom) => {
+  if (!idCom) return [];
+  try {
+    const guardado = sessionStorage.getItem(obtenerClaveCarrito(idCom)) ?? localStorage.getItem(obtenerClaveCarrito(idCom));
+    const parsed = guardado ? JSON.parse(guardado) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item) =>
+        item &&
+        item.id !== undefined &&
+        item.id !== null &&
+        Number(item.cantidad || 0) > 0 &&
+        (!item.tenantId || Number(item.tenantId) === Number(idCom))
+    );
+  } catch {
+    return [];
+  }
+};
+
 function ClienteVista({
   comercio,
   servidorActivo = true,
   onPerderConexion = () => {},
   onRecuperarConexion = () => {},
-  onCalificacionGuardada
+  onCalificacionGuardada,
+  temaClaro = false
 }) {
   const comercioId = comercio?.id;
   const [productos, setProductos] = useState([]);
+  const [fotosPlatillos, setFotosPlatillos] = useState(() => leerFotosPlatillosGuardadas(comercioId));
   const [promociones, setPromociones] = useState(() => leerPromocionesParaComercio(comercio));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -180,17 +274,30 @@ function ClienteVista({
   const [modalidadComercio, setModalidadComercio] = useState(() => leerModalidadLocal(comercio));
 
   const [notificacionApp, setNotificacionApp] = useState(null);
+  const [permisoGaleriaModal, setPermisoGaleriaModal] = useState(false);
   const timerNotificacionRef = useRef(null);
   const timerCierreModalRef = useRef(null);
   const productosRef = useRef([]);
   productosRef.current = productos;
   const cargandoMenuRef = useRef(false);
   const verificandoPedidosRef = useRef(false);
+  const inputComprobanteRef = useRef(null);
 
   const onPerderConexionRef = useRef(onPerderConexion);
   onPerderConexionRef.current = onPerderConexion;
   const onRecuperarConexionRef = useRef(onRecuperarConexion);
   onRecuperarConexionRef.current = onRecuperarConexion;
+
+  const tPrincipal = temaClaro ? 'text-slate-950' : 'text-white';
+  const tSecundario = temaClaro ? 'text-slate-700' : 'text-slate-300';
+  const tSuave = temaClaro ? 'text-slate-600' : 'text-slate-400';
+  const tPrecio = temaClaro ? 'text-amber-800' : 'text-amber-400';
+  const tSubAcento = temaClaro ? 'text-amber-900' : 'text-amber-300';
+  const tTarjeta = temaClaro ? 'bg-white text-slate-950' : 'bg-[#0e1b26] text-slate-100';
+  const tSubCaja = temaClaro ? 'bg-slate-100/90 border-slate-200 text-slate-950' : 'bg-[#070e14] border-white/10 text-slate-100';
+  const tInput = temaClaro
+    ? 'bg-white border-slate-300 text-slate-950 placeholder:text-slate-400 focus:ring-amber-500'
+    : 'bg-[#070e14] border-white/15 text-white focus:ring-amber-400';
 
   const mostrarNotificacion = (mensaje, tipo = 'exito') => {
     setNotificacionApp({ mensaje, tipo });
@@ -200,12 +307,43 @@ function ClienteVista({
     }, 4500);
   };
 
+  const solicitarPermisoGaleria = (e) => {
+    try {
+      const estadoGuardado = localStorage.getItem('saborlocal_permiso_galeria');
+      if (estadoGuardado === 'permitido') return;
+    } catch {
+      // Ignorar error de storage
+    }
+    if (e) e.preventDefault();
+    setPermisoGaleriaModal(true);
+  };
+
+  const responderPermisoGaleria = (permitido) => {
+    setPermisoGaleriaModal(false);
+    try {
+      localStorage.setItem('saborlocal_permiso_galeria', permitido ? 'permitido' : 'denegado');
+    } catch {
+      // Ignorar error de storage
+    }
+    if (!permitido) {
+      mostrarNotificacion('Permiso de galería denegado. No se abrirá el selector de imágenes.', 'aviso');
+      return;
+    }
+    setTimeout(() => {
+      inputComprobanteRef.current?.click();
+    }, 50);
+  };
+
   useEffect(() => {
     return () => {
       clearTimeout(timerNotificacionRef.current);
       clearTimeout(timerCierreModalRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    setFotosPlatillos(leerFotosPlatillosGuardadas(comercioId));
+  }, [comercioId]);
 
   useEffect(() => {
     const sincronizarModalidad = () => {
@@ -242,31 +380,6 @@ function ClienteVista({
       window.removeEventListener('storage', sincronizarPromociones);
     };
   }, [comercioId]);
-
-  const obtenerClaveCarrito = (idCom) => {
-    try {
-      const sesionRaw =
-        sessionStorage.getItem('saborlocal_sesion_tab') ||
-        localStorage.getItem('saborlocal_sesion_offline');
-      const sesionParsed = sesionRaw ? JSON.parse(sesionRaw) : null;
-      const identificadorUsuario =
-        sesionParsed?.telefono || sesionParsed?.nombre || 'invitado';
-      return `carrito_comercio_${identificadorUsuario}_${idCom}`;
-    } catch {
-      return `carrito_comercio_invitado_${idCom}`;
-    }
-  };
-
-  const leerCarritoGuardado = (idCom) => {
-    if (!idCom) return [];
-    try {
-      const guardado = localStorage.getItem(obtenerClaveCarrito(idCom));
-      const parsed = guardado ? JSON.parse(guardado) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  };
 
   const esPedidoVisibleActivo = (pedido, ahora = Date.now(), mapaOcultos = null) => {
     if (!pedido || pedido.ocultoPorTiempo) return false;
@@ -391,6 +504,7 @@ function ClienteVista({
   useEffect(() => {
     if (comercioId && comercioCargadoRef.current !== comercioId) {
       comercioCargadoRef.current = comercioId;
+      setCarrito([]);
       setCarrito(leerCarritoGuardado(comercioId));
       setProductos([]);
     }
@@ -404,8 +518,11 @@ function ClienteVista({
     try {
       const clave = obtenerClaveCarrito(comercioId);
       if (carrito.length > 0) {
-        localStorage.setItem(clave, JSON.stringify(carrito));
+        const json = JSON.stringify(carrito);
+        sessionStorage.setItem(clave, json);
+        localStorage.setItem(clave, json);
       } else {
+        sessionStorage.removeItem(clave);
         localStorage.removeItem(clave);
       }
     } catch (e) {
@@ -430,6 +547,7 @@ function ClienteVista({
         envioGratis: datosComercio.envioGratis !== false,
         costoEnvio: Number(datosComercio.costoEnvio || 0),
         logoUrl: datosComercio.logoUrl || null,
+        portadaUrl: datosComercio.portadaUrl || null,
         estaAbierto: datosComercio.estaAbierto !== false,
         calificacionPromedio: Number(datosComercio.calificacionPromedio || 0),
         totalCalificaciones: Number(datosComercio.totalCalificaciones || 0),
@@ -806,6 +924,7 @@ function ClienteVista({
   };
 
   const agregarAlCarrito = (producto) => {
+    if (!producto || producto.id === undefined || producto.id === null) return;
     if (esSoloLocal) {
       mostrarNotificacion('Este restaurante no cuenta con servicio a domicilio.', 'aviso');
       return;
@@ -814,16 +933,26 @@ function ClienteVista({
       mostrarNotificacion('Este restaurante se encuentra cerrado en este momento.', 'aviso');
       return;
     }
-    const itemExistente = carrito.find((item) => item.id === producto.id);
-    if (itemExistente) {
-      setCarrito(
-        carrito.map((item) =>
-          item.id === producto.id ? { ...item, cantidad: item.cantidad + 1 } : item
-        )
-      );
-    } else {
-      setCarrito([...carrito, { ...producto, cantidad: 1 }]);
-    }
+
+    setCarrito((prev) => {
+      const base = Array.isArray(prev) ? prev : [];
+      const existe = base.some((item) => String(item.id) === String(producto.id));
+      if (existe) {
+        return base.map((item) =>
+          String(item.id) === String(producto.id)
+            ? { ...item, cantidad: Number(item.cantidad || 0) + 1 }
+            : item
+        );
+      }
+      return [
+        ...base,
+        {
+          ...producto,
+          tenantId: producto?.tenantId ?? comercioId,
+          cantidad: 1
+        }
+      ];
+    });
   };
 
   const agregarPromoAlCarrito = (promo) => {
@@ -832,6 +961,7 @@ function ClienteVista({
       promo.precioPromo !== null && promo.precioPromo !== undefined ? Number(promo.precioPromo) : 0;
     const itemPromo = {
       id: `promo-${promo.id}`,
+      tenantId: comercioId,
       nombre: `🔥 ${promo.titulo}`,
       descripcion: promo.descripcion || 'Promoción del día',
       precio: precioFinal
@@ -842,11 +972,11 @@ function ClienteVista({
 
   const cambiarCantidad = (id, delta) => {
     if (esSoloLocal) return;
-    setCarrito(
-      carrito
+    setCarrito((prev) =>
+      (Array.isArray(prev) ? prev : [])
         .map((item) => {
-          if (item.id === id) {
-            const nuevaCantidad = item.cantidad + delta;
+          if (String(item.id) === String(id)) {
+            const nuevaCantidad = Number(item.cantidad || 0) + Number(delta || 0);
             return nuevaCantidad > 0 ? { ...item, cantidad: nuevaCantidad } : null;
           }
           return item;
@@ -859,7 +989,12 @@ function ClienteVista({
     if (esSoloLocal) return;
     setCarrito([]);
     if (comercioId) {
-      localStorage.removeItem(obtenerClaveCarrito(comercioId));
+      try {
+        sessionStorage.removeItem(obtenerClaveCarrito(comercioId));
+        localStorage.removeItem(obtenerClaveCarrito(comercioId));
+      } catch {
+        // Ignorar error de storage
+      }
     }
   };
 
@@ -966,6 +1101,10 @@ function ClienteVista({
       const idReal = dataApi?.id ?? dataApi?.pedidoId ?? Date.now();
       const codigoOrden = dataApi?.pedidoId || `ORD-${idReal}`;
       const estadoOrden = dataApi?.estado || pedidoPayload.estado || 'RECIBIDO';
+      const detallesOrden =
+        Array.isArray(dataApi?.detalles) && dataApi.detalles.length > 0
+          ? dataApi.detalles
+          : pedidoPayload.detalles || [];
 
       const nuevoRegistro = {
         pedidoId: codigoOrden,
@@ -975,6 +1114,7 @@ function ClienteVista({
         telefonoComercio: comercio?.telefono || comercio?.telefonoComercio || '',
         total: pedidoPayload.total,
         estado: estadoOrden,
+        detalles: detallesOrden,
         fechaCreacion: new Date().toISOString()
       };
 
@@ -989,6 +1129,7 @@ function ClienteVista({
         telefonoCliente: telefonoCliente,
         total: pedidoPayload.total,
         estado: estadoOrden,
+        detalles: detallesOrden,
         fechaCreacion: new Date().toISOString()
       });
     } catch (e) {
@@ -1127,29 +1268,42 @@ function ClienteVista({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {productos.map((prod) => {
           const puedeAgregarProd = !esSoloLocal && enLinea;
+          const fotoProd = prod.imagenUrl || prod.ImagenUrl || fotosPlatillos[String(prod.id)] || '';
           return (
             <div
               key={prod.id}
-              className="neon-amber-card bg-gradient-to-b from-[#152736] to-[#0c1822] rounded-2xl p-4 flex flex-col justify-between gap-3"
+              className={`neon-amber-card rounded-2xl p-4 flex flex-col justify-between gap-3 ${
+                temaClaro
+                  ? 'bg-white text-slate-950'
+                  : 'bg-gradient-to-b from-[#152736] to-[#0c1822] text-slate-100'
+              }`}
             >
               <div className="space-y-2">
                 <div className="icon-3d-pod relative h-32 w-full rounded-xl overflow-hidden flex items-center justify-center">
                   <span className="absolute top-2 left-2 z-10 bg-emerald-500 text-white text-[9px] font-black px-2 py-0.5 rounded-md uppercase shadow-[0_0_10px_rgba(16,185,129,0.7)]">
                     ABIERTO
                   </span>
-                  <span className="text-5xl drop-shadow-[0_8px_12px_rgba(0,0,0,0.65)] select-none">🍔</span>
+                  {fotoProd ? (
+                    <img
+                      src={fotoProd}
+                      alt={prod.nombre}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span className="text-5xl drop-shadow-[0_8px_12px_rgba(0,0,0,0.65)] select-none">🍔</span>
+                  )}
                 </div>
 
-                <h4 className="font-black text-white text-sm leading-snug">{prod.nombre}</h4>
-                <p className="text-[11px] text-slate-300/85 line-clamp-2">
+                <h4 className={`font-black text-sm leading-snug ${tPrincipal}`}>{prod.nombre}</h4>
+                <p className={`text-[11px] line-clamp-2 ${tSecundario}`}>
                   {prod.descripcion || 'Elaborado con ingredientes frescos de la región.'}
                 </p>
               </div>
 
-              <div className="flex justify-between items-center pt-2 border-t border-white/10 gap-2">
-                <span className="text-sm font-black text-amber-400 drop-shadow-[0_0_8px_rgba(251,191,36,0.35)]">
+              <div className={`flex justify-between items-center pt-2 border-t gap-2 ${temaClaro ? 'border-slate-200' : 'border-white/10'}`}>
+                <span className={`text-sm font-black ${tPrecio}`}>
                   ${Number(prod.precio || 0).toFixed(2)}{' '}
-                  <span className="text-[10px] font-bold text-slate-300">MXN</span>
+                  <span className={`text-[10px] font-bold ${tSecundario}`}>MXN</span>
                 </span>
                 <button
                   type="button"
@@ -1179,9 +1333,11 @@ function ClienteVista({
           return (
             <div
               key={promo.id}
-              className={`neon-amber-card bg-gradient-to-b from-[#1a2234] to-[#0c1522] rounded-2xl p-4 flex flex-col justify-between gap-3 ${
-                !estaDisponible ? 'opacity-75' : ''
-              }`}
+              className={`neon-amber-card rounded-2xl p-4 flex flex-col justify-between gap-3 ${
+                temaClaro
+                  ? 'bg-white text-slate-950'
+                  : 'bg-gradient-to-b from-[#1a2234] to-[#0c1522] text-slate-100'
+              } ${!estaDisponible ? 'opacity-75' : ''}`}
             >
               <div className="space-y-2">
                 <div className="icon-3d-pod relative h-32 w-full rounded-xl overflow-hidden flex items-center justify-center">
@@ -1197,22 +1353,24 @@ function ClienteVista({
                   <span className="text-5xl drop-shadow-[0_8px_12px_rgba(0,0,0,0.65)] select-none">🔥</span>
                 </div>
 
-                <h4 className="font-black text-white text-sm leading-snug">{promo.titulo}</h4>
-                <p className="text-[11px] text-slate-300/85 line-clamp-2">
+                <h4 className={`font-black text-sm leading-snug ${tPrincipal}`}>{promo.titulo}</h4>
+                <p className={`text-[11px] line-clamp-2 ${tSecundario}`}>
                   {promo.descripcion || 'Promoción especial del establecimiento.'}
                 </p>
               </div>
 
-              <div className="flex justify-between items-center pt-2 border-t border-white/10 gap-2">
+              <div className={`flex justify-between items-center pt-2 border-t gap-2 ${temaClaro ? 'border-slate-200' : 'border-white/10'}`}>
                 {tienePrecio ? (
-                  <span className="text-sm font-black text-amber-400 drop-shadow-[0_0_8px_rgba(251,191,36,0.35)]">
+                  <span className={`text-sm font-black ${tPrecio}`}>
                     ${Number(promo.precioPromo).toFixed(2)}{' '}
-                    <span className="text-[10px] font-bold text-slate-300">MXN</span>
+                    <span className={`text-[10px] font-bold ${tSecundario}`}>MXN</span>
                   </span>
                 ) : (
                   <span
                     className={`text-[10px] font-black uppercase ${
-                      estaDisponible ? 'text-emerald-300' : 'text-rose-300'
+                      estaDisponible
+                        ? temaClaro ? 'text-emerald-800' : 'text-emerald-300'
+                        : temaClaro ? 'text-rose-800' : 'text-rose-300'
                     }`}
                   >
                     {estaDisponible ? 'Promociones 🔥' : 'Promociones agotadas'}
@@ -1239,17 +1397,23 @@ function ClienteVista({
         })}
       </div>
     );
-  }, [productos, promociones, esSoloLocal, enLinea]);
+  }, [productos, promociones, fotosPlatillos, esSoloLocal, enLinea, temaClaro]);
 
   return (
-    <div className="max-w-5xl mx-auto space-y-5 pb-10 text-slate-100">
+    <div className={`max-w-5xl mx-auto space-y-5 pb-10 ${temaClaro ? 'text-slate-950' : 'text-slate-100'}`}>
       {notificacionApp && (
         <div
           className={`fixed bottom-5 right-5 z-[60] max-w-sm w-[calc(100%-2.5rem)] rounded-2xl px-4 py-3.5 border backdrop-blur-md flex items-start justify-between gap-3 shadow-2xl ${
             notificacionApp.tipo === 'exito'
-              ? 'bg-[#0b241d]/95 border-emerald-400/60 text-emerald-100 shadow-[0_0_24px_rgba(16,185,129,0.35)]'
+              ? temaClaro
+                ? 'bg-emerald-50 border-emerald-400 text-emerald-950'
+                : 'bg-[#0b241d]/95 border-emerald-400/60 text-emerald-100 shadow-[0_0_24px_rgba(16,185,129,0.35)]'
               : notificacionApp.tipo === 'error'
-              ? 'bg-[#2a0d14]/95 border-rose-400/60 text-rose-100 shadow-[0_0_24px_rgba(244,63,94,0.35)]'
+              ? temaClaro
+                ? 'bg-rose-50 border-rose-400 text-rose-950'
+                : 'bg-[#2a0d14]/95 border-rose-400/60 text-rose-100 shadow-[0_0_24px_rgba(244,63,94,0.35)]'
+              : temaClaro
+              ? 'bg-amber-50 border-amber-400 text-amber-950'
               : 'bg-[#261c0a]/95 border-amber-400/60 text-amber-100 shadow-[0_0_24px_rgba(245,158,11,0.35)]'
           }`}
         >
@@ -1266,7 +1430,7 @@ function ClienteVista({
           <button
             type="button"
             onClick={() => setNotificacionApp(null)}
-            className="text-white/75 hover:text-white text-xs font-black px-1 cursor-pointer shrink-0"
+            className={`${temaClaro ? 'text-slate-700 hover:text-slate-950' : 'text-white/75 hover:text-white'} text-xs font-black px-1 cursor-pointer shrink-0`}
           >
             ✕
           </button>
@@ -1274,45 +1438,69 @@ function ClienteVista({
       )}
 
       {!enLinea && (
-        <div className="bg-amber-500/15 border border-amber-400/50 text-amber-200 px-4 py-3 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-[0_0_16px_rgba(245,158,11,0.2)]">
+        <div className={`px-4 py-3 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 border ${
+          temaClaro
+            ? 'bg-amber-100 border-amber-400 text-amber-950'
+            : 'bg-amber-500/15 border-amber-400/50 text-amber-200 shadow-[0_0_16px_rgba(245,158,11,0.2)]'
+        }`}>
           <div className="space-y-0.5">
             <p className="text-xs font-black flex items-center gap-2">
               <span>📡</span> Modo Sin Conexión (Directorio Offline Activo)
             </p>
-            <p className="text-[11px] text-amber-100/85 leading-relaxed">
+            <p className={`text-[11px] leading-relaxed ${temaClaro ? 'text-amber-900' : 'text-amber-100/85'}`}>
               Estás consultando el menú y los datos guardados localmente. Los pedidos en línea se restablecerán al volver la conexión.
             </p>
           </div>
-          <span className="text-[10px] font-bold bg-amber-500/25 border border-amber-400/35 px-2.5 py-1 rounded-xl text-amber-200 self-start sm:self-center whitespace-nowrap">
+          <span className={`text-[10px] font-bold px-2.5 py-1 rounded-xl self-start sm:self-center whitespace-nowrap border ${
+            temaClaro
+              ? 'bg-amber-200 border-amber-400 text-amber-950'
+              : 'bg-amber-500/25 border-amber-400/35 text-amber-200'
+          }`}>
             Solo consulta
           </span>
         </div>
       )}
 
-      <div className="neon-amber-card rounded-2xl bg-gradient-to-r from-[#0f202d] via-[#132938] to-[#0f202d] p-5 sm:p-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      <div className={`neon-amber-card rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 ${
+        temaClaro
+          ? 'bg-white text-slate-950'
+          : 'bg-gradient-to-r from-[#0f202d] via-[#132938] to-[#0f202d] text-slate-100'
+      }`}>
         <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-block bg-emerald-500 text-white px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider shadow-[0_0_12px_rgba(16,185,129,0.65)]">
               {enLinea ? 'ABIERTO' : 'GUARDADO'}
             </span>
-            <span className="inline-block bg-amber-500/20 text-amber-300 border border-amber-400/40 px-2.5 py-0.5 rounded-md text-[10px] font-extrabold">
+            <span className={`inline-block px-2.5 py-0.5 rounded-md text-[10px] font-extrabold border ${
+              temaClaro
+                ? 'bg-amber-100 text-amber-950 border-amber-400'
+                : 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+            }`}>
               🏷️ {etiquetaModalidad}
             </span>
           </div>
-          <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white leading-tight drop-shadow-xs">
+          <h2 className={`text-2xl sm:text-3xl font-black tracking-tight leading-tight drop-shadow-xs ${tPrincipal}`}>
             {comercio?.nombreComercio || 'Comercio'}
           </h2>
-          <div className="flex flex-wrap gap-3 text-xs text-slate-300 font-medium">
+          <div className={`flex flex-wrap gap-3 text-xs font-medium ${tSecundario}`}>
             <span>📍 {comercio?.direccion || 'Candelaria, Campeche'}</span>
             <span>📞 {comercio?.telefono || comercio?.telefonoComercio || 'Sin teléfono'}</span>
             <span>🕒 {comercio?.horarioAtencion || 'Lun - Dom: 9:00 AM - 10:00 PM'}</span>
-            <span className="bg-[#070e14] px-2.5 py-0.5 rounded-lg border border-white/15 font-bold">
+            <span className={`px-2.5 py-0.5 rounded-lg border font-bold ${
+              temaClaro
+                ? 'bg-slate-100 border-slate-300 text-slate-900'
+                : 'bg-[#070e14] border-white/15 text-slate-200'
+            }`}>
               ⏱️ {comercio?.tiempoPreparacion || '25-40 min'}
             </span>
             <span
               className={`px-2.5 py-0.5 rounded-lg border font-bold ${
                 envioGratis
-                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
+                  ? temaClaro
+                    ? 'bg-emerald-100 text-emerald-950 border-emerald-400'
+                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
+                  : temaClaro
+                  ? 'bg-orange-100 text-orange-950 border-orange-400'
                   : 'bg-orange-500/15 text-orange-300 border-orange-400/35'
               }`}
             >
@@ -1336,29 +1524,38 @@ function ClienteVista({
       </div>
 
       {enLinea && !estaAbierto && (
-        <div className="bg-red-500/15 border border-red-400/50 text-red-200 px-4 py-3 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-[0_0_16px_rgba(239,68,68,0.2)]">
+        <div className={`px-4 py-3 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 border ${
+          temaClaro
+            ? 'bg-red-100 border-red-400 text-red-950'
+            : 'bg-red-500/15 border-red-400/50 text-red-200 shadow-[0_0_16px_rgba(239,68,68,0.2)]'
+        }`}>
           <div className="space-y-0.5">
-            <p className="text-xs font-black flex items-center gap-2 text-red-300">
+            <p className={`text-xs font-black flex items-center gap-2 ${temaClaro ? 'text-red-950' : 'text-red-300'}`}>
               <span>🔒</span> Este restaurante está cerrado en este momento
             </p>
-            <p className="text-[11px] text-red-100/85 leading-relaxed">
+            <p className={`text-[11px] leading-relaxed ${temaClaro ? 'text-red-900' : 'text-red-100/85'}`}>
               Puedes consultar el menú y horarios ({comercio?.horarioAtencion || 'Lun - Dom: 9:00 AM - 10:00 PM'}). Los pedidos se habilitarán cuando inicie sus ventas.
             </p>
           </div>
-          <span className="text-[10px] font-black bg-red-500/25 border border-red-400/35 px-2.5 py-1 rounded-xl text-red-200 self-start sm:self-center whitespace-nowrap">
+          <span className={`text-[10px] font-black px-2.5 py-1 rounded-xl self-start sm:self-center whitespace-nowrap border ${
+            temaClaro
+              ? 'bg-red-200 border-red-400 text-red-950'
+              : 'bg-red-500/25 border-red-400/35 text-red-200'
+          }`}>
             Cerrado
           </span>
         </div>
       )}
 
       {misPedidos.length > 0 && (
-        <div className="neon-amber-card bg-[#0e1b26] p-4 rounded-2xl space-y-2.5">
-          <h3 className="text-xs font-black text-amber-300 flex items-center gap-2">
+        <div className={`neon-amber-card p-4 rounded-2xl space-y-2.5 ${tTarjeta}`}>
+          <h3 className={`text-xs font-black flex items-center gap-2 ${tSubAcento}`}>
             <span>🔔</span> Estado de tus Pedidos
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {misPedidos.map((p) => {
               const idClave = obtenerClavePedido(p) || p.id;
+              const resumenPlatillo = obtenerResumenPlatillosPedido(p);
               const formCalif = calificacionesForm[p.id] || { estrellas: 0 };
               const estrellaHover = hoverEstrella[p.id] || 0;
               const yaCalificado = Boolean(p.calificacion || pedidosCalificadosLocal[p.id]);
@@ -1370,40 +1567,48 @@ function ClienteVista({
               return (
                 <div
                   key={idClave}
-                  className="bg-[#070e14] p-3.5 rounded-xl border border-white/10 space-y-2.5"
+                  className={`p-3.5 rounded-xl border space-y-2.5 ${tSubCaja}`}
                 >
                   <div className="flex justify-between items-center text-xs gap-2">
-                    <span className="font-extrabold text-white">{p.pedidoId || `ORD-${p.id}`}</span>
+                    <span className={`font-extrabold truncate ${tPrincipal}`}>🍔 {resumenPlatillo}</span>
                     <span
-                      className={`px-2 py-0.5 rounded-md font-extrabold text-[9px] border ${
+                      className={`px-2 py-0.5 rounded-md font-extrabold text-[9px] border shrink-0 ${
                         completado
-                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                          ? temaClaro
+                            ? 'bg-emerald-100 text-emerald-950 border-emerald-400'
+                            : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                          : temaClaro
+                          ? 'bg-amber-100 text-amber-950 border-amber-400'
                           : 'bg-amber-500/20 text-amber-300 border-amber-400/35'
                       }`}
                     >
                       {completado ? '✅ ¡Pedido Completado!' : textoEstado}
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-300 font-medium">
+                  <p className={`text-[11px] font-medium ${tSecundario}`}>
                     Total:{' '}
-                    <span className="font-black text-amber-400">
+                    <span className={`font-black ${tPrecio}`}>
                       ${Number(p.total || 0).toFixed(2)} MXN
                     </span>
                   </p>
 
                   {completado && (
-                    <div className="pt-2 border-t border-white/10 space-y-2">
+                    <div className={`pt-2 border-t space-y-2 ${temaClaro ? 'border-slate-200' : 'border-white/10'}`}>
                       {yaCalificado ? (
-                        <div className="bg-emerald-500/15 border border-emerald-400/35 rounded-xl p-2.5 text-[11px] text-emerald-300 font-bold flex items-center justify-between">
+                        <div className={`rounded-xl p-2.5 text-[11px] font-bold flex items-center justify-between border ${
+                          temaClaro
+                            ? 'bg-emerald-100 border-emerald-400 text-emerald-950'
+                            : 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                        }`}>
                           <span>🎉 ¡Gracias por calificar!</span>
-                          <span className="text-amber-300">
+                          <span className={temaClaro ? 'text-amber-800' : 'text-amber-300'}>
                             {'★'.repeat(califFinal)}
                             {'☆'.repeat(5 - califFinal)} ({califFinal}/5)
                           </span>
                         </div>
                       ) : (
-                        <div className="bg-[#0e1b26] border border-amber-400/35 rounded-xl p-3 space-y-2">
-                          <p className="text-[11px] font-black text-amber-200">⭐ Califica al restaurante</p>
+                        <div className={`border border-amber-400/35 rounded-xl p-3 space-y-2 ${temaClaro ? 'bg-white' : 'bg-[#0e1b26]'}`}>
+                          <p className={`text-[11px] font-black ${tSubAcento}`}>⭐ Califica al restaurante</p>
                           <div className="flex items-center gap-1.5">
                             {[1, 2, 3, 4, 5].map((num) => {
                               const activo = num <= (estrellaHover || formCalif.estrellas);
@@ -1420,7 +1625,7 @@ function ClienteVista({
                                     }))
                                   }
                                   className={`text-2xl ${
-                                    activo ? 'text-amber-400' : 'text-slate-600'
+                                    activo ? 'text-amber-400' : 'text-slate-400'
                                   } cursor-pointer`}
                                   title={`${num} estrella${num > 1 ? 's' : ''}`}
                                 >
@@ -1429,7 +1634,7 @@ function ClienteVista({
                               );
                             })}
                             {formCalif.estrellas > 0 && (
-                              <span className="text-[11px] font-bold text-amber-300 ml-2">
+                              <span className={`text-[11px] font-bold ml-2 ${tSubAcento}`}>
                                 {formCalif.estrellas} / 5
                               </span>
                             )}
@@ -1457,32 +1662,36 @@ function ClienteVista({
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
         <div className="lg:col-span-2 space-y-3.5">
-          <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
-            <h3 className="text-sm font-black text-white flex items-center gap-2">
+          <div className={`flex items-center justify-between border-b pb-2.5 ${temaClaro ? 'border-slate-200' : 'border-white/10'}`}>
+            <h3 className={`text-sm font-black flex items-center gap-2 ${tPrincipal}`}>
               <span className="text-amber-400 drop-shadow-[0_0_8px_rgba(251,191,36,0.8)]">■</span>
               <span>Menú del Día y Platillos</span>
             </h3>
-            <span className="text-[11px] font-bold text-slate-200 bg-[#132534] border border-cyan-400/30 px-3 py-0.5 rounded-full shadow-[0_0_10px_rgba(34,211,238,0.18)]">
+            <span className={`text-[11px] font-bold px-3 py-0.5 rounded-full border ${
+              temaClaro
+                ? 'text-slate-900 bg-slate-100 border-slate-300'
+                : 'text-slate-200 bg-[#132534] border-cyan-400/30 shadow-[0_0_10px_rgba(34,211,238,0.18)]'
+            }`}>
               {totalOpcionesMenu} opciones disponibles
             </span>
           </div>
 
           {loading ? (
-            <div className="neon-amber-card bg-[#0e1b26] p-12 rounded-2xl text-center space-y-2">
+            <div className={`neon-amber-card p-12 rounded-2xl text-center space-y-2 ${tTarjeta}`}>
               <div className="animate-spin text-3xl">🍔</div>
-              <p className="text-slate-400 text-xs font-semibold">Cargando platillos...</p>
+              <p className={`text-xs font-semibold ${tSuave}`}>Cargando platillos...</p>
             </div>
           ) : error && productos.length === 0 && promociones.length === 0 ? (
-            <div className="neon-amber-card bg-[#0e1b26] p-8 rounded-2xl text-center space-y-1.5">
+            <div className={`neon-amber-card p-8 rounded-2xl text-center space-y-1.5 ${tTarjeta}`}>
               <p className="text-3xl">📡</p>
-              <h4 className="text-xs font-black text-white">Sin datos guardados</h4>
-              <p className="text-slate-400 text-xs">{error}</p>
+              <h4 className={`text-xs font-black ${tPrincipal}`}>Sin datos guardados</h4>
+              <p className={`text-xs ${tSuave}`}>{error}</p>
             </div>
           ) : productos.length === 0 && promociones.length === 0 ? (
-            <div className="neon-amber-card bg-[#0e1b26] p-8 rounded-2xl text-center space-y-1.5">
+            <div className={`neon-amber-card p-8 rounded-2xl text-center space-y-1.5 ${tTarjeta}`}>
               <p className="text-3xl">🍽️</p>
-              <h4 className="text-xs font-black text-white">Menú en preparación</h4>
-              <p className="text-slate-400 text-xs">Este establecimiento aún no ha publicado platillos.</p>
+              <h4 className={`text-xs font-black ${tPrincipal}`}>Menú en preparación</h4>
+              <p className={`text-xs ${tSuave}`}>Este establecimiento aún no ha publicado platillos.</p>
             </div>
           ) : (
             listaMenuMemo
@@ -1491,7 +1700,7 @@ function ClienteVista({
 
         <div
           aria-disabled={esSoloLocal}
-          className={`neon-amber-card bg-[#0e1b26] rounded-2xl sticky top-24 overflow-hidden ${
+          className={`neon-amber-card rounded-2xl sticky top-24 overflow-hidden ${tTarjeta} ${
             esSoloLocal ? 'opacity-80' : ''
           }`}
         >
@@ -1512,49 +1721,55 @@ function ClienteVista({
 
           <div className="p-4 space-y-3.5">
             {esSoloLocal ? (
-              <div className="bg-[#070e14] border border-amber-400/35 rounded-xl p-4 text-center space-y-1.5">
+              <div className={`border border-amber-400/35 rounded-xl p-4 text-center space-y-1.5 ${tSubCaja}`}>
                 <div className="icon-3d-pod w-14 h-14 rounded-2xl mx-auto flex items-center justify-center text-2xl opacity-75">
                   🛒
                 </div>
-                <p className="text-xs font-black text-amber-300">
+                <p className={`text-xs font-black ${tSubAcento}`}>
                   Este restaurante no cuenta con servicio a domicilio.
                 </p>
-                <p className="text-[10px] text-slate-400 leading-relaxed">
+                <p className={`text-[10px] leading-relaxed ${tSuave}`}>
                   Carrito deshabilitado mientras este comercio esté en modo Solo en el local.
                 </p>
               </div>
             ) : carrito.length === 0 ? (
-              <div className="py-7 text-center space-y-2 bg-[#070e14] rounded-xl border border-white/10 p-3.5">
+              <div className={`py-7 text-center space-y-2 rounded-xl border p-3.5 ${tSubCaja}`}>
                 <div className="icon-3d-pod w-16 h-16 rounded-2xl mx-auto flex items-center justify-center text-3xl">
                   🛒
                 </div>
-                <p className="text-white text-xs font-bold">Tu carrito está vacío.</p>
-                <p className="text-slate-400 text-[11px]">Agrega un platillo del menú para armar tu orden.</p>
+                <p className={`text-xs font-bold ${tPrincipal}`}>Tu carrito está vacío.</p>
+                <p className={`text-[11px] ${tSuave}`}>Agrega un platillo del menú para armar tu orden.</p>
               </div>
             ) : (
               <div className="space-y-3.5">
-                <div className="divide-y divide-white/10 max-h-56 overflow-y-auto space-y-2.5 pr-1">
+                <div className={`divide-y max-h-56 overflow-y-auto space-y-2.5 pr-1 ${temaClaro ? 'divide-slate-200' : 'divide-white/10'}`}>
                   {carrito.map((item) => (
                     <div key={item.id} className="pt-2.5 first:pt-0 flex justify-between items-center text-xs gap-2">
                       <div className="space-y-0.5 min-w-0">
-                        <h5 className="font-bold text-white truncate">{item.nombre}</h5>
-                        <p className="text-amber-400 font-extrabold">
+                        <h5 className={`font-bold truncate ${tPrincipal}`}>{item.nombre}</h5>
+                        <p className={`font-extrabold ${tPrecio}`}>
                           ${(Number(item.precio || 0) * Number(item.cantidad || 0)).toFixed(2)} MXN
                         </p>
                       </div>
-                      <div className="flex items-center gap-1.5 bg-[#070e14] rounded-lg p-1 border border-white/15 shrink-0">
+                      <div className={`flex items-center gap-1.5 rounded-lg p-1 border shrink-0 ${
+                        temaClaro ? 'bg-slate-100 border-slate-300 text-slate-900' : 'bg-[#070e14] border-white/15 text-white'
+                      }`}>
                         <button
                           type="button"
                           onClick={() => cambiarCantidad(item.id, -1)}
-                          className="w-5 h-5 flex items-center justify-center font-bold text-slate-200 hover:bg-white/10 rounded-md cursor-pointer"
+                          className={`w-5 h-5 flex items-center justify-center font-bold rounded-md cursor-pointer ${
+                            temaClaro ? 'text-slate-800 hover:bg-slate-200' : 'text-slate-200 hover:bg-white/10'
+                          }`}
                         >
                           -
                         </button>
-                        <span className="font-bold w-4 text-center text-white text-[11px]">{item.cantidad}</span>
+                        <span className={`font-bold w-4 text-center text-[11px] ${tPrincipal}`}>{item.cantidad}</span>
                         <button
                           type="button"
                           onClick={() => cambiarCantidad(item.id, 1)}
-                          className="w-5 h-5 flex items-center justify-center font-bold text-slate-200 hover:bg-white/10 rounded-md cursor-pointer"
+                          className={`w-5 h-5 flex items-center justify-center font-bold rounded-md cursor-pointer ${
+                            temaClaro ? 'text-slate-800 hover:bg-slate-200' : 'text-slate-200 hover:bg-white/10'
+                          }`}
                         >
                           +
                         </button>
@@ -1563,20 +1778,20 @@ function ClienteVista({
                   ))}
                 </div>
 
-                <div className="border-t border-white/10 pt-3 space-y-2.5">
-                  <div className="flex justify-between items-center text-[11px] text-slate-400 font-medium">
+                <div className={`border-t pt-3 space-y-2.5 ${temaClaro ? 'border-slate-200' : 'border-white/10'}`}>
+                  <div className={`flex justify-between items-center text-[11px] font-medium ${tSuave}`}>
                     <span>Subtotal:</span>
                     <span>${calcularSubtotal().toFixed(2)} MXN</span>
                   </div>
                   <div className="flex justify-between items-center text-[11px] font-bold">
-                    <span className="text-slate-400">Envío:</span>
-                    <span className={envioGratis ? 'text-emerald-400' : 'text-amber-300'}>
+                    <span className={tSuave}>Envío:</span>
+                    <span className={envioGratis ? (temaClaro ? 'text-emerald-800' : 'text-emerald-400') : tSubAcento}>
                       {envioGratis ? 'Envío gratis' : `$${costoEnvio.toFixed(2)} MXN`}
                     </span>
                   </div>
-                  <div className="flex justify-between items-center text-sm font-black text-white bg-[#070e14] p-3 rounded-xl border border-amber-400/25">
-                    <span>Total a pagar:</span>
-                    <span className="text-amber-400">${calcularTotal()} MXN</span>
+                  <div className={`flex justify-between items-center text-sm font-black p-3 rounded-xl border border-amber-400/25 ${tSubCaja}`}>
+                    <span className={tPrincipal}>Total a pagar:</span>
+                    <span className={tPrecio}>${calcularTotal()} MXN</span>
                   </div>
 
                   <button
@@ -1611,14 +1826,14 @@ function ClienteVista({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="neon-amber-card bg-[#0e1b26] rounded-2xl max-w-md w-full p-6 relative text-slate-100"
+            className={`neon-amber-card rounded-2xl max-w-md w-full p-6 relative ${tTarjeta}`}
           >
             <div className="text-center mb-4">
               <div className="icon-3d-pod w-12 h-12 rounded-2xl mx-auto flex items-center justify-center text-2xl mb-1">
                 🛍️
               </div>
-              <h3 className="text-lg font-black text-white">Finalizar Pedido</h3>
-              <p className="text-xs text-slate-400">
+              <h3 className={`text-lg font-black ${tPrincipal}`}>Finalizar Pedido</h3>
+              <p className={`text-xs ${tSuave}`}>
                 Ordenando en {comercio?.nombreComercio || 'Comercio'} • {etiquetaModalidad}
               </p>
             </div>
@@ -1626,7 +1841,7 @@ function ClienteVista({
             {pedidoEnviado ? (
               <div className="py-8 text-center space-y-2.5">
                 <div className="animate-spin text-3xl">🍔</div>
-                <p className="font-bold text-xs text-amber-400">
+                <p className={`font-bold text-xs ${tPrecio}`}>
                   {mensajeRevision
                     ? '🛡️ Tu comprobante está en revisión (aprox. 8 min)...'
                     : 'Enviando orden al restaurante...'}
@@ -1636,11 +1851,11 @@ function ClienteVista({
               <form onSubmit={realizarPedido} autoComplete="off" className="space-y-3">
                 {permiteRecoger && (
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-300 mb-1">Tipo de Entrega</label>
+                    <label className={`block text-[11px] font-bold mb-1 ${tSecundario}`}>Tipo de Entrega</label>
                     <select
                       value={tipoEntregaPedido}
                       onChange={(e) => setTipoEntregaPedido(e.target.value)}
-                      className="w-full px-3.5 py-2 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+                      className={`w-full px-3.5 py-2 border rounded-xl text-xs focus:outline-none focus:ring-2 ${tInput}`}
                     >
                       <option value="DOMICILIO">Enviar a domicilio</option>
                       <option value="RECOGER">Pasar a recoger</option>
@@ -1649,7 +1864,7 @@ function ClienteVista({
                 )}
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-300 mb-1">Tu Nombre Completo</label>
+                  <label className={`block text-[11px] font-bold mb-1 ${tSecundario}`}>Tu Nombre Completo</label>
                   <input
                     type="text"
                     value={nombreCliente}
@@ -1657,11 +1872,11 @@ function ClienteVista({
                     autoComplete="off"
                     required
                     placeholder="Ej. Juan Pérez"
-                    className="w-full px-3.5 py-2 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    className={`w-full px-3.5 py-2 border rounded-xl text-xs focus:outline-none focus:ring-2 ${tInput}`}
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-300 mb-1">
+                  <label className={`block text-[11px] font-bold mb-1 ${tSecundario}`}>
                     Teléfono de Contacto (10 dígitos numéricos)
                   </label>
                   <input
@@ -1675,13 +1890,13 @@ function ClienteVista({
                     autoComplete="off"
                     required
                     placeholder="Ej. 9381234567"
-                    className="w-full px-3.5 py-2 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    className={`w-full px-3.5 py-2 border rounded-xl text-xs focus:outline-none focus:ring-2 ${tInput}`}
                   />
                 </div>
 
                 {!(permiteRecoger && tipoEntregaPedido === 'RECOGER') && (
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-300 mb-1">Dirección de Entrega</label>
+                    <label className={`block text-[11px] font-bold mb-1 ${tSecundario}`}>Dirección de Entrega</label>
                     <input
                       type="text"
                       value={direccionCliente}
@@ -1689,17 +1904,17 @@ function ClienteVista({
                       autoComplete="off"
                       required
                       placeholder="Ej. Calle 10 x 21 y 23, Col. Centro"
-                      className="w-full px-3.5 py-2 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+                      className={`w-full px-3.5 py-2 border rounded-xl text-xs focus:outline-none focus:ring-2 ${tInput}`}
                     />
                   </div>
                 )}
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-300 mb-1">Método de Pago</label>
+                  <label className={`block text-[11px] font-bold mb-1 ${tSecundario}`}>Método de Pago</label>
                   <select
                     value={metodoPago}
                     onChange={(e) => setMetodoPago(e.target.value)}
-                    className="w-full px-3.5 py-2 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    className={`w-full px-3.5 py-2 border rounded-xl text-xs focus:outline-none focus:ring-2 ${tInput}`}
                   >
                     <option value="Efectivo">Efectivo</option>
                     <option value="Transferencia Bancaria">Transferencia Bancaria</option>
@@ -1707,43 +1922,45 @@ function ClienteVista({
                 </div>
 
                 {metodoPago === 'Transferencia Bancaria' && (
-                  <div className="bg-[#070e14] p-3.5 rounded-xl border border-white/10 space-y-2.5">
+                  <div className={`p-3.5 rounded-xl border space-y-2.5 ${tSubCaja}`}>
                     <div className="text-[11px] space-y-0.5">
-                      <p className="font-extrabold text-amber-400">🏦 Datos para Transferencia:</p>
-                      <p className="text-slate-300">
+                      <p className={`font-extrabold ${tPrecio}`}>🏦 Datos para Transferencia:</p>
+                      <p className={tSecundario}>
                         Banco:{' '}
-                        <strong className="text-white">
+                        <strong className={tPrincipal}>
                           {datosBancoRestaurante?.banco || 'No configurado'}
                         </strong>
                       </p>
-                      <p className="text-slate-300">
+                      <p className={tSecundario}>
                         Cuenta/CLABE:{' '}
-                        <strong className="text-white">
+                        <strong className={tPrincipal}>
                           {datosBancoRestaurante?.numeroCuenta || 'No configurada'}
                         </strong>
                       </p>
-                      <p className="text-slate-300">
+                      <p className={tSecundario}>
                         Titular:{' '}
-                        <strong className="text-white">
+                        <strong className={tPrincipal}>
                           {datosBancoRestaurante?.titular || 'No configurado'}
                         </strong>
                       </p>
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-300 mb-1">📤 Subir Comprobante</label>
+                      <label className={`block text-[11px] font-bold mb-1 ${tSecundario}`}>📤 Subir Comprobante</label>
                       <input
+                        ref={inputComprobanteRef}
                         type="file"
                         accept="image/*"
+                        onClick={solicitarPermisoGaleria}
                         onChange={handleArchivoChange}
-                        required
-                        className="w-full text-[11px] text-slate-300 file:mr-2.5 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-[11px] file:font-bold file:bg-amber-500 file:text-slate-950 cursor-pointer"
+                        required={!comprobanteBase64}
+                        className={`w-full text-[11px] file:mr-2.5 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-[11px] file:font-bold file:bg-amber-500 file:text-slate-950 cursor-pointer ${tSecundario}`}
                       />
                       {cargandoImagen && (
-                        <p className="text-[10px] text-amber-300 mt-1 font-semibold">⏳ Comprimiendo imagen...</p>
+                        <p className={`text-[10px] mt-1 font-semibold ${tSubAcento}`}>⏳ Comprimiendo imagen...</p>
                       )}
                       {nombreArchivo && !cargandoImagen && (
-                        <p className="text-[10px] text-emerald-400 mt-1 font-semibold">✓ Listo: {nombreArchivo}</p>
+                        <p className={`text-[10px] mt-1 font-semibold ${temaClaro ? 'text-emerald-800' : 'text-emerald-400'}`}>✓ Listo: {nombreArchivo}</p>
                       )}
                     </div>
                   </div>
@@ -1751,7 +1968,7 @@ function ClienteVista({
 
                 {metodoPago === 'Efectivo' && (
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-300 mb-1">
+                    <label className={`block text-[11px] font-bold mb-1 ${tSecundario}`}>
                       ¿Pagas con cuánto? (Solo números)
                     </label>
                     <input
@@ -1762,7 +1979,7 @@ function ClienteVista({
                       onChange={handleCambioChange}
                       autoComplete="off"
                       placeholder="Ej. 200"
-                      className="w-full px-3.5 py-2 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+                      className={`w-full px-3.5 py-2 border rounded-xl text-xs focus:outline-none focus:ring-2 ${tInput}`}
                     />
                   </div>
                 )}
@@ -1771,7 +1988,11 @@ function ClienteVista({
                   <button
                     type="button"
                     onClick={cerrarModalCheckout}
-                    className="flex-1 bg-[#172836] hover:bg-[#1f3446] text-slate-200 font-bold py-2.5 rounded-xl text-xs cursor-pointer"
+                    className={`flex-1 font-bold py-2.5 rounded-xl text-xs cursor-pointer ${
+                      temaClaro
+                        ? 'bg-slate-200 hover:bg-slate-300 text-slate-950'
+                        : 'bg-[#172836] hover:bg-[#1f3446] text-slate-200'
+                    }`}
                   >
                     Cancelar
                   </button>
@@ -1789,6 +2010,48 @@ function ClienteVista({
                 </div>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {permisoGaleriaModal && (
+        <div
+          onClick={() => responderPermisoGaleria(false)}
+          className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 z-[70]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`neon-amber-card rounded-2xl max-w-sm w-full p-5 space-y-4 ${tTarjeta}`}
+          >
+            <div className="text-center space-y-1">
+              <div className="icon-3d-pod w-12 h-12 rounded-2xl mx-auto flex items-center justify-center text-2xl">
+                🖼️
+              </div>
+              <h3 className={`text-base font-black ${tPrincipal}`}>Permitir acceso a tus fotos</h3>
+              <p className={`text-xs leading-relaxed ${tSecundario}`}>
+                Sabor Local necesita abrir tu galería para adjuntar el comprobante de pago.
+              </p>
+            </div>
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => responderPermisoGaleria(false)}
+                className={`flex-1 font-bold py-2 rounded-xl text-xs cursor-pointer ${
+                  temaClaro
+                    ? 'bg-slate-200 hover:bg-slate-300 text-slate-950'
+                    : 'bg-[#172836] hover:bg-[#1f3446] text-slate-200'
+                }`}
+              >
+                Denegar
+              </button>
+              <button
+                type="button"
+                onClick={() => responderPermisoGaleria(true)}
+                className="flex-1 neon-btn-orange text-white font-black py-2 rounded-xl text-xs cursor-pointer"
+              >
+                Permitir
+              </button>
+            </div>
           </div>
         </div>
       )}

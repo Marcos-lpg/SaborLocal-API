@@ -1,3 +1,4 @@
+
 import { useState, useEffect, useRef } from 'react';
 import api from './ApiClient';
 import RegistroRestaurante from './RegistroRestaurante';
@@ -7,7 +8,78 @@ import PanelRestaurante from './PanelRestaurante';
 import ClienteVista from './ClienteVista';
 import HistorialCompras from './HistorialCompras';
 
+const CLAVE_TEMA_CLARO = 'saborlocal_tema_claro';
+
+const leerPortadaComercioLocal = (comercio) => {
+  try {
+    const candidatos = [
+      comercio?.id,
+      comercio?.Id,
+      comercio?.comercioId,
+      comercio?.nombreComercio,
+      comercio?.NombreComercio,
+      comercio?.correoDuenio,
+      comercio?.CorreoDuenio
+    ];
+    for (const c of candidatos) {
+      if (c !== undefined && c !== null && String(c).trim() !== '') {
+        const val = localStorage.getItem(`saborlocal_portada_${String(c).trim().toLowerCase()}`);
+        if (val) return val;
+      }
+    }
+  } catch {
+    // Ignorar error de storage
+  }
+  return '';
+};
+
+const obtenerFotoPortadaComercio = (comercio) => {
+  const local = leerPortadaComercioLocal(comercio);
+  if (local) return local;
+  return (
+    comercio?.portadaUrl ||
+    comercio?.PortadaUrl ||
+    comercio?.imagenUrl ||
+    comercio?.fotoUrl ||
+    ''
+  );
+};
+
+const esComercioActivoAprobado = (comercio) => {
+  if (!comercio || typeof comercio !== 'object') return false;
+  if (comercio.eliminado === true || comercio.estaEliminado === true) return false;
+  const estado = String(comercio.estado || comercio.Estado || 'APROBADO').toUpperCase().trim();
+  if (
+    estado === 'SUSPENDIDO' ||
+    estado === 'ELIMINADO' ||
+    estado === 'RECHAZADO' ||
+    estado === 'INACTIVO' ||
+    estado === 'BAJA'
+  ) {
+    return false;
+  }
+  return true;
+};
+
+const clavePrimeraVezUsuario = (usuarioObj) => {
+  const correo = String(usuarioObj?.correo || usuarioObj?.Correo || usuarioObj?.correoDuenio || '')
+    .trim()
+    .toLowerCase();
+  if (correo) return `saborlocal_primera_vez_${correo}`;
+  const rol = String(usuarioObj?.rol || '').trim().toLowerCase();
+  const nombre = String(usuarioObj?.nombre || '').trim().toLowerCase();
+  return rol && nombre ? `saborlocal_primera_vez_${rol}_${nombre}` : '';
+};
+
 function App() {
+  const [temaClaro, setTemaClaro] = useState(() => {
+    try {
+      return localStorage.getItem(CLAVE_TEMA_CLARO) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
   const [restaurants, setRestaurants] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -45,11 +117,57 @@ function App() {
   });
   const [comercioSeleccionado, setComercioSeleccionado] = useState(null);
   const [busqueda, setBusqueda] = useState('');
+  const [modalPermisoInicial, setModalPermisoInicial] = useState(false);
 
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState(null);
   const [cargandoLogin, setCargandoLogin] = useState(false);
+
+  const alternarTemaClaro = () => {
+    setTemaClaro((prev) => {
+      const siguiente = !prev;
+      try {
+        localStorage.setItem(CLAVE_TEMA_CLARO, String(siguiente));
+      } catch {
+        // Ignorar error de storage
+      }
+      return siguiente;
+    });
+  };
+
+  useEffect(() => {
+    try {
+      document.documentElement.classList.toggle('tema-claro', temaClaro);
+    } catch {
+      // Ignorar error de DOM
+    }
+  }, [temaClaro]);
+
+  const evaluarPermisoPrimeraVez = (usuarioObj) => {
+    const clave = clavePrimeraVezUsuario(usuarioObj);
+    if (!clave) return;
+    try {
+      if (localStorage.getItem(clave) === 'pendiente') {
+        setModalPermisoInicial(true);
+      }
+    } catch {
+      // Ignorar error de storage
+    }
+  };
+
+  const resolverPermisoPrimeraVez = (permitido) => {
+    const clave = clavePrimeraVezUsuario(sesion);
+    if (clave) {
+      try {
+        localStorage.setItem(clave, permitido ? 'aceptado' : 'denegado');
+        localStorage.setItem('saborlocal_permiso_galeria', permitido ? 'permitido' : 'denegado');
+      } catch {
+        // Ignorar error de storage
+      }
+    }
+    setModalPermisoInicial(false);
+  };
 
   const actualizarEstadoConexion = (conectadoAlServidor) => {
     const estadoReal = Boolean(conectadoAlServidor) && navigator.onLine;
@@ -97,6 +215,7 @@ function App() {
       ];
       const mapa = new Map();
       combinados.forEach((item, idx) => {
+        if (!esComercioActivoAprobado(item)) return;
         const key = item?.id ?? item?.Id ?? item?.correoDuenio ?? item?.CorreoDuenio ?? `idx-${idx}`;
         if (!mapa.has(key)) {
           mapa.set(key, item);
@@ -158,6 +277,7 @@ function App() {
         setRestaurants(respaldoLocal);
         setError(null);
       } else {
+        setRestaurants([]);
         setError(mensajeSinDatos);
       }
       setLoading(false);
@@ -165,13 +285,13 @@ function App() {
 
     try {
       if (!navigator.onLine) {
-        aplicarModoSinConexion("Sin conexión y sin comercios guardados previamente en este dispositivo.");
+        aplicarModoSinConexion("Sin conexión y sin comercios activos guardados previamente en este dispositivo.");
         return;
       }
 
       const baseUrlApi = (api?.defaults?.baseURL || 'http://localhost:5037/api').replace(/\/+$/, '');
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 1500);
+      const timeoutId = setTimeout(() => controller.abort(), 2000);
 
       let lista = [];
       try {
@@ -185,7 +305,7 @@ function App() {
           throw new Error(`HTTP ${resFetch.status}`);
         }
         const dataFetch = await resFetch.json();
-        lista = Array.isArray(dataFetch) ? dataFetch : [];
+        lista = Array.isArray(dataFetch) ? dataFetch.filter(esComercioActivoAprobado) : [];
       } catch {
         clearTimeout(timeoutId);
         throw new Error('Backend no disponible');
@@ -201,15 +321,25 @@ function App() {
       setError(null);
       setLoading(false);
     } catch {
-      aplicarModoSinConexion("Servidor detenido y sin comercios guardados previamente en este dispositivo.");
+      aplicarModoSinConexion("Servidor detenido y sin comercios activos guardados previamente en este dispositivo.");
     } finally {
       chequeoEnCursoRef.current = false;
     }
   };
 
   useEffect(() => {
-    const manejarOfflineNavegador = () => actualizarEstadoConexion(false);
-    const manejarOnlineNavegador = () => cargarComercios();
+    const manejarOfflineNavegador = () => {
+      actualizarEstadoConexion(false);
+      const respaldoLocal = obtenerComerciosOffline();
+      if (respaldoLocal.length > 0) {
+        setRestaurants(respaldoLocal);
+        setError(null);
+      }
+      setLoading(false);
+    };
+    const manejarOnlineNavegador = () => {
+      cargarComercios();
+    };
     const manejarVisibilidad = () => {
       if (document.visibilityState === 'visible') {
         cargarComercios();
@@ -263,7 +393,8 @@ function App() {
     if (rolRaw.includes('SUPERADMIN') || rolRaw === 'SUPER_ADMIN') {
       setSesion({
         rol: 'SUPERADMIN',
-        nombre: usuario.nombre || usuario.Nombre || 'Super Administrador'
+        nombre: usuario.nombre || usuario.Nombre || 'Super Administrador',
+        correo: correoRaw
       });
       setVistaActual('superadmin');
       return true;
@@ -281,9 +412,10 @@ function App() {
         try {
           const resCom = await api.get('/comercios', { timeout: 2500 });
           if (Array.isArray(resCom?.data)) {
-            listaFresca = resCom.data;
-            setRestaurants(resCom.data);
-            localStorage.setItem('cache_comercios_api', JSON.stringify(resCom.data));
+            const activas = resCom.data.filter(esComercioActivoAprobado);
+            listaFresca = activas;
+            setRestaurants(activas);
+            localStorage.setItem('cache_comercios_api', JSON.stringify(activas));
           }
         } catch {
           listaFresca = obtenerComerciosOffline();
@@ -301,13 +433,15 @@ function App() {
 
       const nombreRealNegocio = resolverNombreComercio(usuario, correoRaw, listaFresca);
 
-      setSesion({
+      const nuevaSesion = {
         rol: 'NEGOCIO',
         nombre: nombreRealNegocio,
         correo: correoRaw,
         comercioId: match?.id ?? match?.Id ?? idNegocio
-      });
+      };
+      setSesion(nuevaSesion);
       setVistaActual('restaurante');
+      evaluarPermisoPrimeraVez(nuevaSesion);
       return true;
     }
 
@@ -316,19 +450,23 @@ function App() {
       if (tel) {
         localStorage.setItem('clienteTelefono', tel);
       }
-      setSesion({
+      const nuevaSesion = {
         rol: 'CLIENTE',
         nombre: usuario.nombreCompleto || usuario.NombreCompleto || usuario.nombre || usuario.Nombre || correoRaw || 'Cliente',
+        correo: correoRaw,
         telefono: tel || ''
-      });
+      };
+      setSesion(nuevaSesion);
       setVistaActual('home');
+      evaluarPermisoPrimeraVez(nuevaSesion);
       return true;
     }
 
     if (rolRaw.includes('ADMIN')) {
       setSesion({
         rol: 'SUPERADMIN',
-        nombre: usuario.nombre || usuario.Nombre || 'Administrador'
+        nombre: usuario.nombre || usuario.Nombre || 'Administrador',
+        correo: correoRaw
       });
       setVistaActual('superadmin');
       return true;
@@ -345,7 +483,7 @@ function App() {
     const emailLower = loginEmail.toLowerCase().trim();
 
     if ((emailLower.includes('admin') || emailLower.includes('superadmin')) && loginPassword === 'Admin123*') {
-      setSesion({ rol: 'SUPERADMIN', nombre: 'Super Administrador' });
+      setSesion({ rol: 'SUPERADMIN', nombre: 'Super Administrador', correo: emailLower });
       setVistaActual('superadmin');
       setCargandoLogin(false);
       return;
@@ -382,13 +520,15 @@ function App() {
         setCargandoLogin(false);
         return;
       }
-      setSesion({
+      const nuevaSesion = {
         rol: 'NEGOCIO',
         nombre: comercioEnLocal.nombreComercio || 'Mi Restaurante',
         correo: emailLower,
         comercioId: comercioEnLocal.id || 1
-      });
+      };
+      setSesion(nuevaSesion);
       setVistaActual('restaurante');
+      evaluarPermisoPrimeraVez(nuevaSesion);
       setCargandoLogin(false);
       return;
     }
@@ -407,12 +547,15 @@ function App() {
       if (clienteEncontrado.telefono) {
         localStorage.setItem('clienteTelefono', clienteEncontrado.telefono);
       }
-      setSesion({
+      const nuevaSesion = {
         rol: 'CLIENTE',
         nombre: clienteEncontrado.nombreCompleto || 'Cliente',
+        correo: emailLower,
         telefono: clienteEncontrado.telefono || ''
-      });
+      };
+      setSesion(nuevaSesion);
       setVistaActual('home');
+      evaluarPermisoPrimeraVez(nuevaSesion);
       setCargandoLogin(false);
       return;
     }
@@ -423,6 +566,7 @@ function App() {
 
   const cerrarSesion = () => {
     setSesion(null);
+    setModalPermisoInicial(false);
     sessionStorage.removeItem('saborlocal_sesion_tab');
     localStorage.removeItem('saborlocal_sesion_offline');
     localStorage.removeItem('saborlocal_sesion');
@@ -439,19 +583,19 @@ function App() {
     r.categoria?.toLowerCase().includes(busqueda.toLowerCase())
   );
 
-  const esAdmin = sesion?.rol === 'SUPERADMIN';
-
   return (
-    <div className="min-h-screen bg-[#070e14] text-slate-100 font-sans pb-14 relative overflow-x-hidden">
+    <div
+      className={`min-h-screen font-sans pb-14 relative overflow-x-hidden transition-colors duration-200 ${
+        temaClaro ? 'tema-claro bg-[#ebe6dc] text-slate-950' : 'bg-[#070e14] text-slate-100'
+      }`}
+    >
 
-      {/* Barra Superior Neón Oscura */}
       <header
         className="bg-gradient-to-r from-[#0b1620] via-[#10202e] to-[#0b1620] border-b border-amber-400/25 sticky top-0 z-50"
         style={{ boxShadow: '0 6px 24px rgba(0, 0, 0, 0.65), 0 1px 0 rgba(251, 191, 36, 0.2)' }}
       >
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
 
-          {/* Logo Sabor Local (neón suave solo en hover/active) + Insignia CANDELARIA / ROL */}
           <div className="flex items-center gap-2.5">
             <div
               onClick={() => { if (!sesion || sesion.rol === 'CLIENTE') setVistaActual('home'); }}
@@ -478,14 +622,42 @@ function App() {
             </div>
           </div>
 
-          {/* Controles Derecha con Resplandor Neón */}
           <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={alternarTemaClaro}
+              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition cursor-pointer flex items-center gap-1.5 ${
+                temaClaro
+                  ? 'bg-[#faf8f4] hover:bg-[#f2eee4] text-amber-950 border-amber-500/60 shadow-2xs'
+                  : 'bg-[#122332] hover:bg-[#193044] text-amber-200 border-amber-400/40'
+              }`}
+              title={temaClaro ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'}
+            >
+              <span>{temaClaro ? '🌙' : '☀️'}</span>
+              <span>{temaClaro ? 'Modo Oscuro' : 'Modo Claro'}</span>
+            </button>
+
             {sesion ? (
               <>
-                <span className="icon-3d-pod px-3 py-1.5 rounded-xl text-xs font-bold text-slate-100 flex items-center gap-1.5">
-                  <span className="text-amber-300 text-sm">👤</span>
-                  <span>{sesion.rol === 'SUPERADMIN' ? 'Super Administrador' : sesion.nombre}</span>
-                </span>
+                {sesion.rol === 'SUPERADMIN' ? (
+                  <span
+                    className={`neon-btn-orange-reactive px-3 py-1.5 rounded-xl text-xs font-extrabold text-white flex items-center gap-1.5 ${
+                      temaClaro ? 'border border-amber-200/40' : ''
+                    }`}
+                  >
+                    <span className="text-sm">👤</span>
+                    <span>Super Administrador</span>
+                  </span>
+                ) : (
+                  <span
+                    className={`icon-3d-pod px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
+                      temaClaro ? 'bg-[#faf8f4] text-slate-950 border border-slate-300' : 'text-slate-100'
+                    }`}
+                  >
+                    <span className={`${temaClaro ? 'text-amber-700' : 'text-amber-300'} text-sm`}>👤</span>
+                    <span>{sesion.nombre}</span>
+                  </span>
+                )}
 
                 {sesion.rol === 'CLIENTE' && (
                   <>
@@ -495,6 +667,8 @@ function App() {
                       className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer flex items-center gap-1.5 ${
                         vistaActual === 'home' || vistaActual === 'clientemenu'
                           ? 'neon-btn-orange-reactive text-white'
+                          : temaClaro
+                          ? 'bg-[#faf8f4] hover:bg-[#f2eee4] text-slate-950 border border-slate-300 transition'
                           : 'bg-[#122332] hover:bg-[#193044] text-slate-200 border border-white/15 transition'
                       }`}
                     >
@@ -508,6 +682,8 @@ function App() {
                       className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center gap-1.5 ${
                         vistaActual === 'historial'
                           ? 'neon-btn-orange text-white'
+                          : temaClaro
+                          ? 'bg-[#faf8f4] hover:bg-[#f2eee4] text-slate-950 border border-slate-300'
                           : 'bg-[#122332] hover:bg-[#193044] text-slate-200 border border-white/15'
                       }`}
                     >
@@ -532,9 +708,9 @@ function App() {
                   <button
                     type="button"
                     onClick={() => setVistaActual('superadmin')}
-                    className="neon-btn-violet px-3.5 py-1.5 rounded-xl text-xs font-extrabold text-white cursor-pointer flex items-center gap-1.5"
+                    className="neon-btn-orange-reactive px-3.5 py-1.5 rounded-xl text-xs font-extrabold text-white border border-amber-200/40 cursor-pointer flex items-center gap-1.5"
                   >
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.85)]"></span>
                     <span>Gobernanza Super Admin</span>
                   </button>
                 )}
@@ -577,25 +753,12 @@ function App() {
         </div>
       </header>
 
-      {/* Franja Superior Neón Terracota / Dorada */}
       <div
         className="h-2 w-full bg-gradient-to-r from-[#ea580c] via-[#f59e0b] to-[#ea580c]"
         style={{ boxShadow: '0 0 16px rgba(245, 158, 11, 0.5)' }}
       />
 
-      {/* Contenido Principal */}
       <main className="max-w-5xl mx-auto px-4 sm:px-6 pt-5 relative z-10">
-
-        {!enLinea && (
-          <div className="mb-4 bg-amber-500/15 border border-amber-400/50 text-amber-200 px-4 py-2.5 rounded-xl text-xs flex items-center justify-between gap-2 shadow-[0_0_15px_rgba(245,158,11,0.2)]">
-            <span>
-              📡 <strong>Sin conexión:</strong> Mostrando datos guardados en este dispositivo.
-            </span>
-            <span className="font-extrabold uppercase text-[10px] bg-amber-500/25 px-2 py-0.5 rounded-md">
-              Modo Offline
-            </span>
-          </div>
-        )}
 
         {enLinea && avisoReconectado && (
           <div className="mb-4 bg-emerald-500/15 border border-emerald-400/50 text-emerald-200 px-4 py-2.5 rounded-xl text-xs flex items-center justify-between gap-2 shadow-[0_0_15px_rgba(16,185,129,0.25)]">
@@ -743,13 +906,14 @@ function App() {
         ) : (
 
           <>
-            {sesion.rol === 'SUPERADMIN' && <PanelSuperAdmin />}
+            {sesion.rol === 'SUPERADMIN' && <PanelSuperAdmin temaClaro={temaClaro} />}
 
             {sesion.rol === 'NEGOCIO' && (
               <PanelRestaurante
                 comercioId={sesion.comercioId || 1}
                 nombreComercio={sesion.nombre || "Mi Negocio"}
                 correoNegocio={sesion.correo || ''}
+                temaClaro={temaClaro}
               />
             )}
 
@@ -763,13 +927,16 @@ function App() {
                   }}
                   onVolver={() => setVistaActual('home')}
                   onCalificacionGuardada={cargarComercios}
+                  temaClaro={temaClaro}
                 />
               ) : vistaActual === 'clientemenu' && comercioSeleccionado ? (
                 <div className="space-y-4">
                   <button
                     type="button"
                     onClick={() => setVistaActual('home')}
-                    className="icon-3d-pod text-xs font-extrabold text-amber-200 hover:text-white flex items-center gap-1.5 px-4 py-2 rounded-xl w-fit transition cursor-pointer"
+                    className={`icon-3d-pod text-xs font-extrabold flex items-center gap-1.5 px-4 py-2 rounded-xl w-fit transition cursor-pointer ${
+                      temaClaro ? 'bg-[#faf8f4] text-slate-950 hover:bg-[#f2eee4] border border-slate-300' : 'text-amber-200 hover:text-white'
+                    }`}
                   >
                     ← Volver a comercios
                   </button>
@@ -779,54 +946,44 @@ function App() {
                     onPerderConexion={() => actualizarEstadoConexion(false)}
                     onRecuperarConexion={() => cargarComercios()}
                     onCalificacionGuardada={cargarComercios}
+                    temaClaro={temaClaro}
                   />
                 </div>
               ) : (
                 <div className="space-y-5">
 
-                  {/* Banner Neón Vibrante Cálido-Púrpura con Iconos 3D, Hamburguesa y Buscador Neón */}
                   <div
-                    className="relative rounded-3xl overflow-hidden bg-gradient-to-r from-[#e11d48] via-[#f59e0b] to-[#7c3aed] p-6 sm:p-8 border-2 border-amber-300/50"
+                    className="banner-hero-candelaria relative rounded-3xl overflow-hidden bg-gradient-to-r from-[#e11d48] via-[#f59e0b] to-[#7c3aed] p-6 sm:p-8 border-2 border-amber-300/50"
                     style={{
                       boxShadow:
                         '0 0 28px rgba(249, 115, 22, 0.35), 0 0 40px rgba(124, 58, 237, 0.28), 0 16px 36px rgba(0, 0, 0, 0.65)'
                     }}
                   >
-                    <div className="absolute inset-0 bg-[radial-gradient(circle_at_75%_25%,rgba(255,255,255,0.25),transparent_55%)]" />
-
-                    {/* Elementos decorativos 3D */}
-                    <span className="hidden sm:flex icon-3d-pod w-10 h-10 rounded-2xl items-center justify-center absolute top-3 left-[36%] text-xl select-none">
-                      🥑
-                    </span>
-                    <span className="hidden sm:flex icon-3d-pod w-10 h-10 rounded-2xl items-center justify-center absolute bottom-3 left-[48%] text-xl select-none">
-                      🥑
-                    </span>
-                    <span className="hidden sm:flex icon-3d-pod w-10 h-10 rounded-2xl items-center justify-center absolute top-3 right-6 text-xl select-none">
-                      🌮
-                    </span>
-                    <span className="hidden sm:flex icon-3d-pod w-10 h-10 rounded-2xl items-center justify-center absolute bottom-3 right-5 text-xl select-none">
-                      🌮
-                    </span>
+                    <img
+                      src="https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=1200&q=70"
+                      alt=""
+                      aria-hidden="true"
+                      className="absolute inset-0 w-full h-full object-cover opacity-20 blur-[1px] pointer-events-none select-none"
+                    />
+                    <div className="absolute inset-0 bg-[radial-gradient(circle_at_75%_25%,rgba(255,255,255,0.22),transparent_55%)] pointer-events-none" />
 
                     <div className="relative z-10 flex flex-col lg:flex-row items-center justify-between gap-6">
                       <div className="max-w-md space-y-2 text-center lg:text-left">
-                        <h2 className="hero-headline-3d text-3xl sm:text-4xl font-black tracking-tight text-amber-100 leading-[1.08]">
+                        <h2
+                          className="hero-headline-3d text-3xl sm:text-4xl font-black tracking-tight leading-[1.08]"
+                          style={{ color: '#fff3c4' }}
+                        >
                           La mejor comida de Candelaria a tu alcance
                         </h2>
-                        <p className="text-xs sm:text-sm font-bold text-white drop-shadow-xs">
+                        <p
+                          className="text-xs sm:text-sm font-bold drop-shadow-xs"
+                          style={{ color: '#ffffff' }}
+                        >
                           Pide directamente a tus restaurantes locales favoritos en tiempo real.
                         </p>
                       </div>
 
-                      <div className="flex flex-col sm:flex-row lg:flex-col items-center gap-3 w-full lg:w-auto">
-                        <div className="icon-3d-pod w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden shrink-0">
-                          <img
-                            src="https://images.unsplash.com/photo-1568901346375-23c9450c58cd?auto=format&fit=crop&w=500&q=80"
-                            alt="Hamburguesa Candelaria"
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-
+                      <div className="flex items-center w-full lg:w-auto">
                         <div className="neon-search-bar w-full sm:w-72 rounded-full px-4 py-2.5 flex items-center gap-2.5">
                           <span className="text-cyan-300 text-xs drop-shadow-[0_0_6px_rgba(34,211,238,0.8)]">🔍</span>
                           <input
@@ -841,11 +998,10 @@ function App() {
                     </div>
                   </div>
 
-                  {/* Tarjetas de Comercios Neón */}
                   {loading && restaurants.length === 0 ? (
-                    <p className="text-center text-xs text-slate-300 py-8">Cargando comercios...</p>
+                    <p className={`text-center text-xs py-8 ${temaClaro ? 'text-slate-900 font-semibold' : 'text-slate-300'}`}>Cargando comercios...</p>
                   ) : error && restaurants.length === 0 ? (
-                    <p className="text-center text-xs text-amber-300 py-8">{error}</p>
+                    <p className={`text-center text-xs py-8 font-bold ${temaClaro ? 'text-amber-950' : 'text-amber-300'}`}>{error}</p>
                   ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                       {restaurantesFiltrados.map((resto) => {
@@ -854,20 +1010,25 @@ function App() {
                         const costoEnvio = Number(resto.costoEnvio || 0);
                         const promedio = Number(resto.calificacionPromedio || 0);
                         const totalResenas = Number(resto.totalCalificaciones || 0);
+                        const fotoPortada = obtenerFotoPortadaComercio(resto);
 
                         return (
                           <div
                             key={resto.id}
                             onClick={() => { setComercioSeleccionado(resto); setVistaActual('clientemenu'); }}
-                            className="neon-amber-card bg-gradient-to-b from-[#152736] to-[#0c1822] rounded-2xl p-4 transition cursor-pointer flex flex-col justify-between gap-3.5 group"
+                            className={`neon-amber-card rounded-2xl p-4 transition cursor-pointer flex flex-col justify-between gap-3.5 group ${
+                              temaClaro
+                                ? 'bg-[#f6f3ec] text-slate-950 border border-amber-400/50'
+                                : 'bg-gradient-to-b from-[#152736] to-[#0c1822] text-slate-100'
+                            }`}
                           >
                             <div className="space-y-2.5">
                               <div className="flex items-center justify-between gap-2 flex-wrap">
                                 {enLinea ? (
                                   <span className={`text-white text-[10px] font-black px-2.5 py-0.5 rounded-md uppercase tracking-wide ${
                                     abierto
-                                      ? 'bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.65)]'
-                                      : 'bg-red-600 shadow-[0_0_12px_rgba(220,38,38,0.55)]'
+                                      ? 'bg-emerald-600 shadow-[0_0_12px_rgba(16,185,129,0.5)]'
+                                      : 'bg-red-600 shadow-[0_0_12px_rgba(220,38,38,0.45)]'
                                   }`}>
                                     {abierto ? '🟢 ABIERTO' : '🔴 CERRADO'}
                                   </span>
@@ -876,27 +1037,30 @@ function App() {
                                     GUARDADO
                                   </span>
                                 )}
-                                <span className="bg-[#070e14] text-amber-300 text-[10px] font-black px-2.5 py-0.5 rounded-full border border-amber-400/35">
+                                <span
+                                  className={`text-[10px] font-black px-2.5 py-0.5 rounded-full border ${
+                                    temaClaro
+                                      ? 'bg-amber-100 text-amber-950 border-amber-400'
+                                      : 'bg-[#070e14] text-amber-300 border-amber-400/35'
+                                  }`}
+                                >
                                   ⭐ {totalResenas > 0 ? `${promedio.toFixed(1)} (${totalResenas})` : 'Nuevo'}
                                 </span>
                               </div>
 
-                              <div className="icon-3d-pod h-32 w-full rounded-xl overflow-hidden relative">
-                                <img
-                                  src={
-                                    resto.imagenUrl ||
-                                    resto.fotoUrl ||
-                                    "https://images.unsplash.com/photo-1550547660-d9450f859349?auto=format&fit=crop&w=600&q=80"
-                                  }
-                                  alt={resto.nombreComercio}
-                                  className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                                  onError={(e) => {
-                                    e.currentTarget.style.display = 'none';
-                                  }}
-                                />
-                                <span className="absolute top-2 right-2 bg-[#070e14]/85 text-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-full border border-amber-400/30">
-                                  📍 {resto.categoria || 'Candelaria'}
-                                </span>
+                              <div className="icon-3d-pod h-32 w-full rounded-xl overflow-hidden relative flex items-center justify-center bg-[#091520]">
+                                {fotoPortada ? (
+                                  <img
+                                    src={fotoPortada}
+                                    alt={resto.nombreComercio}
+                                    className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                                    onError={(e) => {
+                                      e.currentTarget.style.display = 'none';
+                                    }}
+                                  />
+                                ) : (
+                                  <span className="text-3xl opacity-35 select-none">📸</span>
+                                )}
                               </div>
 
                               <div className="flex items-end gap-3 -mt-7 px-1 relative z-10">
@@ -908,31 +1072,51 @@ function App() {
                                   )}
                                 </div>
                                 <div className="pt-6 min-w-0">
-                                  <h3 className="text-lg font-black text-white group-hover:text-amber-300 transition truncate">
+                                  <h3
+                                    className={`text-lg font-black transition truncate ${
+                                      temaClaro ? 'text-slate-950 group-hover:text-amber-700' : 'text-white group-hover:text-amber-300'
+                                    }`}
+                                  >
                                     {resto.nombreComercio}
                                   </h3>
-                                  <p className="text-[11px] text-amber-200/85 font-semibold truncate">
+                                  <p
+                                    className={`text-[11px] font-bold truncate ${
+                                      temaClaro ? 'text-amber-900' : 'text-amber-200/85'
+                                    }`}
+                                  >
                                     🍔 {resto.categoria || 'Comida Local'}
                                   </p>
                                 </div>
                               </div>
 
-                              <div className="space-y-1 text-[11px] text-slate-300">
-                                <p className="truncate">📍 {resto.direccion || "Calle 8 Guanajuato entre 29 y 31"}</p>
-                                <p className="truncate text-amber-100/90 font-semibold">
+                              <div className={`space-y-1 text-[11px] ${temaClaro ? 'text-slate-800' : 'text-slate-300'}`}>
+                                <p className="truncate font-medium">📍 {resto.direccion || "Calle 8 Guanajuato entre 29 y 31"}</p>
+                                <p className={`truncate font-bold ${temaClaro ? 'text-slate-950' : 'text-amber-100/90'}`}>
                                   🕒 {resto.horarioAtencion || "Lun - Dom: 9:00 AM - 10:00 PM"}
                                 </p>
                               </div>
 
                               <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10px] font-extrabold">
-                                <span className="bg-[#070e14] text-slate-200 border border-white/15 px-2.5 py-1 rounded-full">
+                                <span
+                                  className={`px-2.5 py-1 rounded-full border ${
+                                    temaClaro
+                                      ? 'bg-[#f0ece3] text-slate-900 border-slate-300'
+                                      : 'bg-[#070e14] text-slate-200 border-white/15'
+                                  }`}
+                                >
                                   ⏱️ {resto.tiempoPreparacion || "25-40 min"}
                                 </span>
-                                <span className={`px-2.5 py-1 rounded-full border ${
-                                  envioGratis
-                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
-                                    : 'bg-orange-500/15 text-orange-300 border-orange-400/35'
-                                }`}>
+                                <span
+                                  className={`px-2.5 py-1 rounded-full border ${
+                                    envioGratis
+                                      ? temaClaro
+                                        ? 'bg-emerald-100 text-emerald-950 border-emerald-400'
+                                        : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
+                                      : temaClaro
+                                      ? 'bg-orange-100 text-orange-950 border-orange-400'
+                                      : 'bg-orange-500/15 text-orange-300 border-orange-400/35'
+                                  }`}
+                                >
                                   🛵 {envioGratis ? 'Envío gratis' : `Envío $${costoEnvio.toFixed(2)}`}
                                 </span>
                               </div>
@@ -957,20 +1141,45 @@ function App() {
 
       </main>
 
-      {/* Footer Cálido con Glow */}
-      <footer className="max-w-5xl mx-auto px-4 sm:px-6 mt-10">
-        <div
-          className="bg-[#f5e7c9] text-[#292524] px-5 py-3 rounded-2xl border border-amber-300 flex flex-wrap items-center justify-between gap-3 text-[11px] font-bold"
-          style={{ boxShadow: '0 0 20px rgba(251, 191, 36, 0.25), 0 8px 20px rgba(0, 0, 0, 0.45)' }}
-        >
-          <p>
-            © 2026 Sabor Local - Sistema Multi-Tenant de Grado Profesional para Candelaria, Campeche.
-          </p>
-          {esAdmin && (
-            <span className="uppercase tracking-wider text-amber-900 font-black">Gobernanza Central</span>
-          )}
+      {modalPermisoInicial && (
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 z-[80]">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="neon-amber-card bg-[#0e1b26] rounded-2xl max-w-sm w-full p-6 space-y-4 text-slate-100"
+          >
+            <div className="space-y-1.5 text-center">
+              <div className="icon-3d-pod w-12 h-12 rounded-2xl mx-auto flex items-center justify-center text-2xl">
+                🖼️
+              </div>
+              <span className="inline-block text-[10px] font-black uppercase tracking-wider text-amber-400">
+                Permiso de Galería
+              </span>
+              <h3 className="text-base font-black text-white">Permitir acceso a tus fotos</h3>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Sabor Local necesita abrir tu galería cuando elijas imágenes en la aplicación.
+              </p>
+            </div>
+
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => resolverPermisoPrimeraVez(false)}
+                className="flex-1 bg-[#172836] hover:bg-[#1f3446] text-slate-200 font-bold py-2.5 rounded-xl text-xs transition cursor-pointer"
+              >
+                Denegar
+              </button>
+              <button
+                type="button"
+                onClick={() => resolverPermisoPrimeraVez(true)}
+                className="neon-btn-orange flex-1 text-white font-black py-2.5 rounded-xl text-xs transition cursor-pointer"
+              >
+                Permitir
+              </button>
+            </div>
+          </div>
         </div>
-      </footer>
+      )}
+
     </div>
   );
 }

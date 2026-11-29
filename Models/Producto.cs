@@ -10,7 +10,7 @@ namespace SaborLocal.API.Models
 
         // Clave para el aislamiento multi-tenant del restaurante
         [Required]
-        public int TenantId { get; set; } 
+        public int TenantId { get; set; }
 
         [Required]
         public string Nombre { get; set; } = string.Empty;
@@ -24,5 +24,9 @@ namespace SaborLocal.API.Models
         public string Categoria { get; set; } = "General";
 
         public bool Disponible { get; set; } = true;
+
+        // Foto del platillo (sin requerir migración si no existe columna en BD)
+        [NotMapped]
+        public string? ImagenUrl { get; set; }
     }
 }

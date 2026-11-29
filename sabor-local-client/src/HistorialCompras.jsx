@@ -11,7 +11,7 @@ const formatearEstadoHistorial = (estadoRaw) => {
   return estadoRaw || 'Recibido';
 };
 
-function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, onCalificacionGuardada }) {
+function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, onCalificacionGuardada, temaClaro = false }) {
   const [historial, setHistorial] = useState([]);
   const [busqueda, setBusqueda] = useState('');
   const [loading, setLoading] = useState(true);
@@ -279,7 +279,7 @@ function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, 
   };
 
   return (
-    <div className="max-w-5xl mx-auto space-y-5 pb-10 text-slate-100">
+    <div className={`max-w-5xl mx-auto space-y-5 pb-10 ${temaClaro ? 'text-slate-900' : 'text-slate-100'}`}>
       <div className="neon-amber-card bg-gradient-to-r from-[#0d1f2a] via-[#122836] to-[#0d1f2a] px-5 sm:px-6 py-5 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div className="flex items-center gap-3.5">
           <div className="icon-3d-pod w-12 h-12 rounded-2xl flex items-center justify-center text-2xl shrink-0">
@@ -296,13 +296,7 @@ function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, 
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          <button
-            type="button"
-            onClick={() => cargarHistorial({ mostrarCargando: false })}
-            className="text-xs bg-[#122332] hover:bg-[#193044] text-slate-200 px-3.5 py-2 rounded-xl font-bold transition border border-white/15 cursor-pointer"
-          >
-            🔄 Actualizar
-          </button>
+      
           {onVolver && (
             <button
               type="button"

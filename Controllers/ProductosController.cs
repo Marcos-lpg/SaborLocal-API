@@ -27,7 +27,6 @@ namespace SaborLocal.API.Controllers
         [HttpGet("comercio/{tenantId}")]
         public async Task<ActionResult<IEnumerable<Producto>>> GetProductosPorComercio(int tenantId)
         {
-            // Validación para evitar errores 400 Bad Request si el ID recibido no es un número de comercio válido
             if (tenantId <= 0)
             {
                 return Ok(new List<Producto>());

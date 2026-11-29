@@ -2,6 +2,16 @@ import { useState, useEffect, useRef } from 'react';
 import api from './ApiClient';
 import VerificacionCodigo from './VerificacionCodigo';
 
+export const marcarPrimeraVezPendiente = (identificador) => {
+  const clave = String(identificador || '').trim().toLowerCase();
+  if (!clave) return;
+  try {
+    localStorage.setItem(`saborlocal_primera_vez_${clave}`, 'pendiente');
+  } catch {
+    // Ignorar error de storage
+  }
+};
+
 function RegistroCliente({ onRegistroExitoso, onVolver }) {
   const [formData, setFormData] = useState({
     nombreCompleto: '',
@@ -80,6 +90,8 @@ function RegistroCliente({ onRegistroExitoso, onVolver }) {
       });
       localStorage.setItem('clientes_verificados', JSON.stringify(clientesVerificados));
     }
+
+    marcarPrimeraVezPendiente(emailLower);
 
     mostrarNotificacion(
       '¡Correo verificado con éxito! Cuenta de cliente creada. Ya puedes iniciar sesión.',

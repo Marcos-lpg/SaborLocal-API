@@ -1,11 +1,32 @@
+
 import axios from 'axios';
 
-// Configuración base de Axios apuntando a tu API de .NET local
+const resolverBaseUrl = () => {
+  const envUrl = import.meta?.env?.VITE_API_URL;
+  if (envUrl && String(envUrl).trim()) {
+    return String(envUrl).trim().replace(/\/+$/, '');
+  }
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host === 'localhost' || host === '127.0.0.1') {
+      return 'http://localhost:5037/api';
+    }
+  }
+  
+  return 'https://saborlocal-api-1se5.onrender.com/api';
+};
+
+// Configuración base de Axios
 const api = axios.create({
-  baseURL: 'http://localhost:5037/api', // Asegúrate de que coincida con el puerto de tu Swagger
+  baseURL: resolverBaseUrl(),
+  timeout: 4000,
   headers: {
     'Content-Type': 'application/json',
   },
 });
 
 export default api;
+
+
+
+

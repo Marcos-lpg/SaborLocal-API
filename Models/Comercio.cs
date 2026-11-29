@@ -59,6 +59,10 @@ namespace SaborLocal.API.Models
         [Column(TypeName = "text")]
         public string? LogoUrl { get; set; }
 
+        // Foto de portada / platillo estrella del restaurante
+        [NotMapped]
+        public string? PortadaUrl { get; set; }
+
         // Métricas de calificación
         public double CalificacionPromedio { get; set; } = 0;
 

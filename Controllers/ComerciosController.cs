@@ -135,7 +135,7 @@ namespace SaborLocal.API.Controllers
             });
         }
 
-        // PUT: api/comercios/5/configuracion (Actualiza horario, tiempo de preparación, envío y logo)
+        // PUT: api/comercios/5/configuracion (Actualiza horario, tiempo de preparación, envío, logo y portada)
         [HttpPut("{id}/configuracion")]
         public async Task<IActionResult> ActualizarConfiguracionComercio(int id, [FromBody] ConfiguracionComercioDto dto)
         {
@@ -166,6 +166,11 @@ namespace SaborLocal.API.Controllers
             if (dto.LogoUrl != null)
             {
                 comercio.LogoUrl = string.IsNullOrWhiteSpace(dto.LogoUrl) ? null : dto.LogoUrl;
+            }
+
+            if (dto.PortadaUrl != null)
+            {
+                comercio.PortadaUrl = string.IsNullOrWhiteSpace(dto.PortadaUrl) ? null : dto.PortadaUrl;
             }
 
             await _context.SaveChangesAsync();
@@ -201,7 +206,7 @@ namespace SaborLocal.API.Controllers
     public class RegistroRestauranteDto
     {
         public string NombreComercio { get; set; } = string.Empty;
-        public string Categoria { get; set; } = string.Empty; // 👈 Corregido el signo de dos puntos por el igual
+        public string Categoria { get; set; } = string.Empty;
         public string Direccion { get; set; } = string.Empty;
         public string TelefonoComercio { get; set; } = string.Empty;
         public string MetodosPago { get; set; } = string.Empty;
@@ -227,5 +232,6 @@ namespace SaborLocal.API.Controllers
         public bool EnvioGratis { get; set; } = true;
         public decimal CostoEnvio { get; set; } = 0m;
         public string? LogoUrl { get; set; }
+        public string? PortadaUrl { get; set; }
     }
 }
