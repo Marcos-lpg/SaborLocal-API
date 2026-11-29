@@ -108,7 +108,7 @@ function RegistroRestaurante({ onRegistroExitoso }) {
   }
 
   return (
-    <div className="max-w-xl mx-auto my-10 neon-amber-card bg-[#faf8f4] p-8 rounded-3xl text-slate-100">
+    <div className="max-w-xl mx-auto my-10 neon-amber-card bg-[#0e1b26] p-8 rounded-3xl text-slate-100">
       {notificacion && (
         <div className="mb-5 bg-emerald-500/15 border border-emerald-400/50 text-emerald-200 px-4 py-3 rounded-2xl text-xs font-bold flex items-center justify-between gap-2 shadow-[0_0_14px_rgba(16,185,129,0.25)]">
           <span>🎉 {notificacion.mensaje}</span>
