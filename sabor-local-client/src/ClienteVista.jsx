@@ -241,7 +241,9 @@ const obtenerClaveCarrito = (idCom) => {
 const leerCarritoGuardado = (idCom) => {
   if (!idCom) return [];
   try {
-    const guardado = sessionStorage.getItem(obtenerClaveCarrito(idCom)) ?? localStorage.getItem(obtenerClaveCarrito(idCom));
+    const guardado =
+      sessionStorage.getItem(obtenerClaveCarrito(idCom)) ??
+      localStorage.getItem(obtenerClaveCarrito(idCom));
     const parsed = guardado ? JSON.parse(guardado) : [];
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(
@@ -256,6 +258,105 @@ const leerCarritoGuardado = (idCom) => {
     return [];
   }
 };
+
+function SelectorDesplegable({
+  valor,
+  onChange,
+  opciones,
+  temaClaro = false,
+  tInput = ''
+}) {
+  const [abierto, setAbierto] = useState(false);
+  const contenedorRef = useRef(null);
+
+  const opcionSeleccionada =
+    opciones.find((op) => String(op.value) === String(valor)) || opciones[0];
+
+  useEffect(() => {
+    if (!abierto) return;
+
+    const manejarClickFuera = (e) => {
+      if (contenedorRef.current && !contenedorRef.current.contains(e.target)) {
+        setAbierto(false);
+      }
+    };
+
+    const manejarTecla = (e) => {
+      if (e.key === 'Escape') {
+        setAbierto(false);
+      }
+    };
+
+    document.addEventListener('mousedown', manejarClickFuera);
+    document.addEventListener('touchstart', manejarClickFuera);
+    document.addEventListener('keydown', manejarTecla);
+
+    return () => {
+      document.removeEventListener('mousedown', manejarClickFuera);
+      document.removeEventListener('touchstart', manejarClickFuera);
+      document.removeEventListener('keydown', manejarTecla);
+    };
+  }, [abierto]);
+
+  return (
+    <div ref={contenedorRef} className="relative">
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={abierto}
+        onClick={() => setAbierto((prev) => !prev)}
+        className={`w-full px-3.5 py-2 border rounded-xl text-xs font-medium flex items-center justify-between gap-2 text-left cursor-pointer focus:outline-none focus:ring-2 ${tInput}`}
+      >
+        <span className="truncate">{opcionSeleccionada?.label || ''}</span>
+        <span
+          className={`text-[10px] transition-transform duration-150 shrink-0 ${
+            abierto ? 'rotate-180 text-amber-400' : 'opacity-75'
+          }`}
+        >
+          ▼
+        </span>
+      </button>
+
+      {abierto && (
+        <ul
+          role="listbox"
+          className={`absolute left-0 right-0 mt-1.5 z-30 rounded-xl border p-1 shadow-2xl overflow-hidden ${
+            temaClaro
+              ? 'bg-white border-slate-300 text-slate-950'
+              : 'bg-[#0b1620] border-amber-400/40 text-slate-100 shadow-[0_10px_28px_rgba(0,0,0,0.65)]'
+          }`}
+        >
+          {opciones.map((op) => {
+            const activa = String(op.value) === String(valor);
+            return (
+              <li key={op.value} role="option" aria-selected={activa}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChange(op.value);
+                    setAbierto(false);
+                  }}
+                  className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between gap-2 text-left cursor-pointer transition-colors ${
+                    activa
+                      ? temaClaro
+                        ? 'bg-amber-100 text-amber-950'
+                        : 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
+                      : temaClaro
+                      ? 'text-slate-800 hover:bg-slate-100'
+                      : 'text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  <span className="truncate">{op.label}</span>
+                  {activa && <span className="text-amber-400 text-xs shrink-0">✓</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 function ClienteVista({
   comercio,
@@ -295,7 +396,9 @@ function ClienteVista({
   const tPrecio = temaClaro ? 'text-amber-800' : 'text-amber-400';
   const tSubAcento = temaClaro ? 'text-amber-900' : 'text-amber-300';
   const tTarjeta = temaClaro ? 'bg-white text-slate-950' : 'bg-[#0e1b26] text-slate-100';
-  const tSubCaja = temaClaro ? 'bg-slate-100/90 border-slate-200 text-slate-950' : 'bg-[#070e14] border-white/10 text-slate-100';
+  const tSubCaja = temaClaro
+    ? 'bg-slate-100/90 border-slate-200 text-slate-950'
+    : 'bg-[#070e14] border-white/10 text-slate-100';
   const tInput = temaClaro
     ? 'bg-white border-slate-300 text-slate-950 placeholder:text-slate-400 focus:ring-amber-500'
     : 'bg-[#070e14] border-white/15 text-white focus:ring-amber-400';
@@ -1923,14 +2026,16 @@ function ClienteVista({
                 {permiteRecoger && (
                   <div>
                     <label className={`block text-[11px] font-bold mb-1 ${tSecundario}`}>Tipo de Entrega</label>
-                    <select
-                      value={tipoEntregaPedido}
-                      onChange={(e) => setTipoEntregaPedido(e.target.value)}
-                      className={`w-full px-3.5 py-2 border rounded-xl text-xs focus:outline-none focus:ring-2 ${tInput}`}
-                    >
-                      <option value="DOMICILIO">Enviar a domicilio</option>
-                      <option value="RECOGER">Pasar a recoger</option>
-                    </select>
+                    <SelectorDesplegable
+                      valor={tipoEntregaPedido}
+                      onChange={setTipoEntregaPedido}
+                      temaClaro={temaClaro}
+                      tInput={tInput}
+                      opciones={[
+                        { value: 'DOMICILIO', label: 'Enviar a domicilio' },
+                        { value: 'RECOGER', label: 'Pasar a recoger' }
+                      ]}
+                    />
                   </div>
                 )}
 
@@ -1982,14 +2087,16 @@ function ClienteVista({
 
                 <div>
                   <label className={`block text-[11px] font-bold mb-1 ${tSecundario}`}>Método de Pago</label>
-                  <select
-                    value={metodoPago}
-                    onChange={(e) => setMetodoPago(e.target.value)}
-                    className={`w-full px-3.5 py-2 border rounded-xl text-xs focus:outline-none focus:ring-2 ${tInput}`}
-                  >
-                    <option value="Efectivo">Efectivo</option>
-                    <option value="Transferencia Bancaria">Transferencia Bancaria</option>
-                  </select>
+                  <SelectorDesplegable
+                    valor={metodoPago}
+                    onChange={setMetodoPago}
+                    temaClaro={temaClaro}
+                    tInput={tInput}
+                    opciones={[
+                      { value: 'Efectivo', label: 'Efectivo' },
+                      { value: 'Transferencia Bancaria', label: 'Transferencia Bancaria' }
+                    ]}
+                  />
                 </div>
 
                 {metodoPago === 'Transferencia Bancaria' && (

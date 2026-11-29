@@ -133,6 +133,105 @@ const comprimirImagenBase64 = (file, maxSize = 600, quality = 0.78) =>
     reader.readAsDataURL(file);
   });
 
+function SelectorDesplegable({
+  valor,
+  onChange,
+  opciones,
+  temaClaro = false,
+  tInput = ''
+}) {
+  const [abierto, setAbierto] = useState(false);
+  const contenedorRef = useRef(null);
+
+  const opcionSeleccionada =
+    opciones.find((op) => String(op.value) === String(valor)) || opciones[0];
+
+  useEffect(() => {
+    if (!abierto) return;
+
+    const manejarClickFuera = (e) => {
+      if (contenedorRef.current && !contenedorRef.current.contains(e.target)) {
+        setAbierto(false);
+      }
+    };
+
+    const manejarTecla = (e) => {
+      if (e.key === 'Escape') {
+        setAbierto(false);
+      }
+    };
+
+    document.addEventListener('mousedown', manejarClickFuera);
+    document.addEventListener('touchstart', manejarClickFuera);
+    document.addEventListener('keydown', manejarTecla);
+
+    return () => {
+      document.removeEventListener('mousedown', manejarClickFuera);
+      document.removeEventListener('touchstart', manejarClickFuera);
+      document.removeEventListener('keydown', manejarTecla);
+    };
+  }, [abierto]);
+
+  return (
+    <div ref={contenedorRef} className="relative">
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={abierto}
+        onClick={() => setAbierto((prev) => !prev)}
+        className={`w-full px-3.5 py-2 border rounded-xl text-xs font-bold flex items-center justify-between gap-2 text-left cursor-pointer focus:outline-none focus:ring-2 ${tInput}`}
+      >
+        <span className="truncate">{opcionSeleccionada?.label || ''}</span>
+        <span
+          className={`text-[10px] transition-transform duration-150 shrink-0 ${
+            abierto ? 'rotate-180 text-amber-400' : 'opacity-75'
+          }`}
+        >
+          ▼
+        </span>
+      </button>
+
+      {abierto && (
+        <ul
+          role="listbox"
+          className={`absolute left-0 right-0 mt-1.5 z-30 rounded-xl border p-1 shadow-2xl overflow-hidden ${
+            temaClaro
+              ? 'bg-[#faf8f4] border-slate-300 text-slate-950'
+              : 'bg-[#0b1620] border-amber-400/40 text-slate-100 shadow-[0_10px_28px_rgba(0,0,0,0.65)]'
+          }`}
+        >
+          {opciones.map((op) => {
+            const activa = String(op.value) === String(valor);
+            return (
+              <li key={op.value} role="option" aria-selected={activa}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChange(op.value);
+                    setAbierto(false);
+                  }}
+                  className={`w-full px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between gap-2 text-left cursor-pointer transition-colors ${
+                    activa
+                      ? temaClaro
+                        ? 'bg-amber-200/80 text-amber-950'
+                        : 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
+                      : temaClaro
+                      ? 'text-slate-900 hover:bg-slate-200/70'
+                      : 'text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  <span className="truncate">{op.label}</span>
+                  {activa && <span className="text-amber-400 text-xs shrink-0">✓</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", correoNegocio = "", temaClaro = false }) {
   const idReal = (comercioId && typeof comercioId === 'number' && comercioId < 1000000) ? comercioId : 1;
 
@@ -1203,13 +1302,6 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                       : 'Comandas y Pedidos en Tiempo Real'}
                   </span>
                 </h3>
-                <button
-                  type="button"
-                  onClick={cargarDatosRestaurante}
-                  className="text-[11px] bg-[#134e4a] hover:bg-[#0f3d3a] text-white px-3.5 py-1.5 rounded-xl font-bold transition cursor-pointer shadow-sm"
-                >
-                  🔄 Actualizar Tablero
-                </button>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -1821,17 +1913,18 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                   </p>
                 </div>
 
-                <select
-                  value={modalidadUpper}
-                  onChange={(e) => handleCambiarModalidad(e.target.value)}
-                  className={`px-3.5 py-2 border rounded-xl text-xs font-bold focus:outline-none focus:ring-2 cursor-pointer ${tInput}`}
-                >
-                  {MODALIDADES_SERVICIO.map((modo) => (
-                    <option key={modo.value} value={modo.value}>
-                      {modo.label}
-                    </option>
-                  ))}
-                </select>
+                <div className="w-full sm:w-64">
+                  <SelectorDesplegable
+                    valor={modalidadUpper}
+                    onChange={handleCambiarModalidad}
+                    temaClaro={temaClaro}
+                    tInput={tInput}
+                    opciones={MODALIDADES_SERVICIO.map((modo) => ({
+                      value: modo.value,
+                      label: modo.label
+                    }))}
+                  />
+                </div>
               </div>
 
               <div className={`neon-amber-card p-5 sm:p-6 rounded-2xl space-y-4 ${temaClaro ? 'bg-[#f6f3ec] text-slate-950' : 'bg-[#0e1b26] text-slate-100'}`}>
