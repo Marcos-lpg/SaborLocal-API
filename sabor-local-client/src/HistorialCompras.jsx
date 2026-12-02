@@ -43,6 +43,28 @@ const obtenerNombrePlatilloHistorial = (pedido) => {
   return pedido?.nombreComercio || 'Platillo del menú';
 };
 
+const esComercioSuspendidoOHabilitado = (comercio) => {
+  if (!comercio || typeof comercio !== 'object') return true;
+  if (comercio.eliminado === true || comercio.estaEliminado === true) return false;
+  const estado = String(
+    comercio.estado || comercio.Estado || comercio.comercioEstado || 'APROBADO'
+  )
+    .toUpperCase()
+    .trim();
+
+  if (
+    estado === 'SUSPENDIDO' ||
+    estado === 'ELIMINADO' ||
+    estado === 'RECHAZADO' ||
+    estado === 'INACTIVO' ||
+    estado === 'BAJA'
+  ) {
+    return false;
+  }
+
+  return true;
+};
+
 function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, onCalificacionGuardada, temaClaro = false }) {
   const [historial, setHistorial] = useState([]);
   const [busqueda, setBusqueda] = useState('');
@@ -57,6 +79,58 @@ function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, 
 
   const historialRef = useRef([]);
   const cargandoRef = useRef(false);
+  const cargaInicialCompletadaRef = useRef(false);
+
+  const resolverComercioHabilitado = (item, catalogoActivos) => {
+    const estadoDirecto =
+      item?.comercioEstado ||
+      item?.estadoComercio ||
+      item?.EstadoComercio ||
+      item?.estadoRestaurante;
+
+    if (estadoDirecto) {
+      return esComercioSuspendidoOHabilitado({ estado: estadoDirecto });
+    }
+
+    const idNum = Number(item?.tenantId ?? item?.comercioId ?? item?.restauranteId ?? item?.idComercio);
+    const nombreItem = String(item?.nombreComercio || '').trim().toLowerCase();
+
+    if (Array.isArray(catalogoActivos) && catalogoActivos.length > 0) {
+      const match = catalogoActivos.find((c) => {
+        const idC = Number(c?.id ?? c?.Id ?? c?.comercioId);
+        const nombreC = String(c?.nombreComercio || c?.NombreComercio || '').trim().toLowerCase();
+        return (idNum && idC && idNum === idC) || (nombreItem && nombreC && nombreItem === nombreC);
+      });
+
+      if (match) {
+        return esComercioSuspendidoOHabilitado(match);
+      }
+
+      // Si el catálogo activo viene filtrado desde App (solo aprobados) y el comercio no está ahí,
+      // verificamos si estaba registrado como suspendido en caché local.
+      try {
+        const cacheAdmin = JSON.parse(localStorage.getItem('cache_admin_comercios') || '[]');
+        if (Array.isArray(cacheAdmin) && cacheAdmin.length > 0) {
+          const matchAdmin = cacheAdmin.find((c) => {
+            const idC = Number(c?.id ?? c?.Id ?? c?.comercioId);
+            const nombreC = String(c?.nombreComercio || c?.NombreComercio || '').trim().toLowerCase();
+            return (idNum && idC && idNum === idC) || (nombreItem && nombreC && nombreItem === nombreC);
+          });
+          if (matchAdmin) {
+            return esComercioSuspendidoOHabilitado(matchAdmin);
+          }
+        }
+      } catch {
+        // Ignorar error de caché
+      }
+
+      if (idNum) {
+        return false;
+      }
+    }
+
+    return true;
+  };
 
   const consolidarPorRestaurante = (lista) => {
     const porComercio = new Map();
@@ -113,11 +187,6 @@ function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, 
     if (firmaAnterior !== firmaNueva) {
       historialRef.current = nuevaLista;
       setHistorial(nuevaLista);
-      try {
-        localStorage.setItem('mis_pedidos', JSON.stringify(nuevaLista));
-      } catch {
-        // Ignorar error de almacenamiento
-      }
     }
   };
 
@@ -125,10 +194,9 @@ function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, 
     if (cargandoRef.current) return;
     cargandoRef.current = true;
 
-    if (mostrarCargando) {
+    if (mostrarCargando && !cargaInicialCompletadaRef.current) {
       setLoading(true);
     }
-    setErrorMsg('');
 
     const telefonoGuardado = (localStorage.getItem('clienteTelefono') || '').trim();
     const catalogoComercios = comerciosRef.current || [];
@@ -157,11 +225,11 @@ function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, 
       try {
         const resMiHistorial = await api.get('/pedidos/mi-historial', {
           params: telefonoGuardado ? { telefono: telefonoGuardado } : {},
-          timeout: 2200
+          timeout: 4500
         });
         apiPedidos = Array.isArray(resMiHistorial.data) ? resMiHistorial.data : [];
       } catch {
-        const res = await api.get('/pedidos', { timeout: 2200 });
+        const res = await api.get('/pedidos', { timeout: 4500 });
         const todos = Array.isArray(res.data) ? res.data : [];
         apiPedidos = telefonoGuardado
           ? todos.filter((p) => p.telefonoCliente === telefonoGuardado)
@@ -225,28 +293,37 @@ function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, 
         });
       });
 
-      const listaConsolidada = consolidarPorRestaurante(Array.from(mapaPedidos.values()));
-      aplicarHistorialSiCambio(listaConsolidada);
+      const combinados = Array.from(mapaPedidos.values()).filter((item) =>
+        resolverComercioHabilitado(item, catalogoComercios)
+      );
+
+      setErrorMsg('');
+      aplicarHistorialSiCambio(consolidarPorRestaurante(combinados));
     } catch {
-      const listaLocal = locales.map((loc, idx) => {
-        const rawId = loc.pedidoId || loc.id || loc.codigo || `ORD-${idx + 1}`;
-        return {
-          ...loc,
-          pedidoId: rawId,
-          idVisual: rawId,
-          tenantId: loc.tenantId || loc.comercioId || loc.restauranteId || loc.idComercio || 1,
-          nombreComercio: loc.nombreComercio || loc.comercioNombre || loc.restaurante || 'Comercio',
-          total: loc.total ?? loc.montoTotal ?? 0,
-          fechaCreacion: loc.fechaCreacion || loc.fecha || new Date().toISOString(),
-          estado: loc.estado || 'RECIBIDO',
-          direccionComercio: loc.direccionComercio || loc.direccion || 'Candelaria, Campeche',
-          telefonoComercio: loc.telefonoComercio || loc.telefono || 'Sin teléfono',
-          detalles: loc.detalles || []
-        };
-      });
+      const listaLocal = locales
+        .map((loc, idx) => {
+          const rawId = loc.pedidoId || loc.id || loc.codigo || `ORD-${idx + 1}`;
+          return {
+            ...loc,
+            pedidoId: rawId,
+            idVisual: rawId,
+            tenantId: loc.tenantId || loc.comercioId || loc.restauranteId || loc.idComercio || 1,
+            nombreComercio: loc.nombreComercio || loc.comercioNombre || loc.restaurante || 'Comercio',
+            total: loc.total ?? loc.montoTotal ?? 0,
+            fechaCreacion: loc.fechaCreacion || loc.fecha || new Date().toISOString(),
+            estado: loc.estado || 'RECIBIDO',
+            direccionComercio: loc.direccionComercio || loc.direccion || 'Candelaria, Campeche',
+            telefonoComercio: loc.telefonoComercio || loc.telefono || 'Sin teléfono',
+            detalles: loc.detalles || []
+          };
+        })
+        .filter((item) => resolverComercioHabilitado(item, catalogoComercios));
+
+      setErrorMsg('');
       aplicarHistorialSiCambio(consolidarPorRestaurante(listaLocal));
     } finally {
       cargandoRef.current = false;
+      cargaInicialCompletadaRef.current = true;
       setLoading(false);
     }
   };
@@ -259,6 +336,22 @@ function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, 
 
     return () => clearInterval(intervalo);
   }, []);
+
+  // Reevalúa en silencio cuando cambia el catálogo de comercios (suspensión o reactivación) sin activar loading
+  useEffect(() => {
+    if (!cargaInicialCompletadaRef.current) return;
+    if (historialRef.current.length === 0) {
+      cargarHistorial({ mostrarCargando: false });
+      return;
+    }
+    const filtrados = historialRef.current.filter((item) =>
+      resolverComercioHabilitado(item, comercios)
+    );
+    aplicarHistorialSiCambio(filtrados);
+    if (filtrados.length === 0) {
+      cargarHistorial({ mostrarCargando: false });
+    }
+  }, [comercios]);
 
   const enviarCalificacionHistorial = async (pedidoId) => {
     const estrellas = calificacionesForm[pedidoId]?.estrellas || 0;
@@ -274,13 +367,15 @@ function HistorialCompras({ comercios = [], onSeleccionarRestaurante, onVolver, 
         calificacion: estrellas,
         comentario
       });
-      setHistorial((prev) =>
-        prev.map((item) =>
+      setHistorial((prev) => {
+        const next = prev.map((item) =>
           item.pedidoId === pedidoId
             ? { ...item, calificacion: estrellas, comentarioCalificacion: comentario }
             : item
-        )
-      );
+        );
+        historialRef.current = next;
+        return next;
+      });
       if (onCalificacionGuardada) onCalificacionGuardada();
     } catch (err) {
       console.error('Error al calificar desde historial:', err);

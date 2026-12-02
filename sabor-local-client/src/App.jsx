@@ -1,14 +1,27 @@
-
 import { useState, useEffect, useRef } from 'react';
 import api from './ApiClient';
 import RegistroRestaurante from './RegistroRestaurante';
 import RegistroCliente from './RegistroCliente';
+import VerificacionCodigo from './VerificacionCodigo';
 import PanelSuperAdmin from './PanelSuperAdmin';
 import PanelRestaurante from './PanelRestaurante';
 import ClienteVista from './ClienteVista';
 import HistorialCompras from './HistorialCompras';
 
 const CLAVE_TEMA_CLARO = 'saborlocal_tema_claro';
+const EVENTO_PORTADA_CAMBIADA = 'saborlocal:portada_cambiada';
+
+const validarContrasenaSegura = (clave) => {
+  const texto = String(clave || '');
+  if (texto.length < 6) {
+    return 'La nueva contraseña debe tener al menos 6 caracteres.';
+  }
+  const tieneMayusculaOCaracterNoNumerico = /[A-Z]|[^0-9]/.test(texto);
+  if (!tieneMayusculaOCaracterNoNumerico) {
+    return 'La contraseña debe llevar al menos una letra mayúscula o algún carácter.';
+  }
+  return null;
+};
 
 const leerPortadaComercioLocal = (comercio) => {
   try {
@@ -122,7 +135,18 @@ function App() {
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState(null);
+  const [avisoClaveCambiada, setAvisoClaveCambiada] = useState(null);
   const [cargandoLogin, setCargandoLogin] = useState(false);
+
+  // Estados para "Olvidaste tu contraseña" (solo CLIENTE y NEGOCIO)
+  const [modoRecuperacion, setModoRecuperacion] = useState(false);
+  const [pasoRecuperacion, setPasoRecuperacion] = useState('CORREO'); // 'CORREO' | 'CODIGO' | 'NUEVA_CLAVE'
+  const [correoRecuperacion, setCorreoRecuperacion] = useState('');
+  const [rolRecuperacion, setRolRecuperacion] = useState(null); // 'CLIENTE' | 'NEGOCIO'
+  const [nuevaContrasena, setNuevaContrasena] = useState('');
+  const [confirmarContrasena, setConfirmarContrasena] = useState('');
+  const [errorRecuperacion, setErrorRecuperacion] = useState(null);
+  const [guardandoClave, setGuardandoClave] = useState(false);
 
   const alternarTemaClaro = () => {
     setTemaClaro((prev) => {
@@ -327,6 +351,51 @@ function App() {
     }
   };
 
+  // Actualización en vivo de portada al cambiarla desde el panel del negocio
+  useEffect(() => {
+    const manejarCambioPortadaVivo = (e) => {
+      const detalle = e?.detail;
+      if (detalle && detalle.comercioId !== undefined) {
+        const nuevaPortada = detalle.portadaUrl || '';
+        setRestaurants((prev) => {
+          const actualizada = prev.map((r) => {
+            const coincideId = Number(r?.id ?? r?.Id) === Number(detalle.comercioId);
+            const coincideCorreo =
+              detalle.correoDuenio &&
+              String(r?.correoDuenio || r?.CorreoDuenio || '').toLowerCase().trim() ===
+                String(detalle.correoDuenio).toLowerCase().trim();
+            if (coincideId || coincideCorreo) {
+              return { ...r, portadaUrl: nuevaPortada, PortadaUrl: nuevaPortada };
+            }
+            return r;
+          });
+          try {
+            localStorage.setItem('cache_comercios_api', JSON.stringify(actualizada));
+          } catch {
+            // Ignorar error de storage
+          }
+          return actualizada;
+        });
+        setComercioSeleccionado((prev) => {
+          if (!prev) return prev;
+          if (Number(prev?.id ?? prev?.Id) === Number(detalle.comercioId)) {
+            return { ...prev, portadaUrl: nuevaPortada, PortadaUrl: nuevaPortada };
+          }
+          return prev;
+        });
+      }
+      cargarComercios();
+    };
+
+    window.addEventListener(EVENTO_PORTADA_CAMBIADA, manejarCambioPortadaVivo);
+    window.addEventListener('storage', manejarCambioPortadaVivo);
+
+    return () => {
+      window.removeEventListener(EVENTO_PORTADA_CAMBIADA, manejarCambioPortadaVivo);
+      window.removeEventListener('storage', manejarCambioPortadaVivo);
+    };
+  }, []);
+
   useEffect(() => {
     const manejarOfflineNavegador = () => {
       actualizarEstadoConexion(false);
@@ -475,9 +544,30 @@ function App() {
     return false;
   };
 
+  const buscarCuentaClienteONegocio = (emailLower) => {
+    const comerciosLocales = JSON.parse(localStorage.getItem('comercios_registrados') || '[]');
+    const comercioMatch = comerciosLocales.find(
+      (c) => String(c?.correoDuenio || c?.correo || '').toLowerCase().trim() === emailLower
+    );
+    if (comercioMatch) {
+      return { rol: 'NEGOCIO', origen: 'local', registro: comercioMatch };
+    }
+
+    const clientesVerificados = JSON.parse(localStorage.getItem('clientes_verificados') || '[]');
+    const clienteMatch = clientesVerificados.find(
+      (cli) => String(cli?.correo || '').toLowerCase().trim() === emailLower
+    );
+    if (clienteMatch) {
+      return { rol: 'CLIENTE', origen: 'local', registro: clienteMatch };
+    }
+
+    return null;
+  };
+
   const handleLogin = async (e) => {
     e.preventDefault();
     setLoginError(null);
+    setAvisoClaveCambiada(null);
     setCargandoLogin(true);
 
     const emailLower = loginEmail.toLowerCase().trim();
@@ -564,6 +654,127 @@ function App() {
     setCargandoLogin(false);
   };
 
+  const abrirRecuperacion = () => {
+    setLoginError(null);
+    setAvisoClaveCambiada(null);
+    setErrorRecuperacion(null);
+    setCorreoRecuperacion(loginEmail.trim());
+    setNuevaContrasena('');
+    setConfirmarContrasena('');
+    setRolRecuperacion(null);
+    setPasoRecuperacion('CORREO');
+    setModoRecuperacion(true);
+  };
+
+  const cerrarRecuperacion = () => {
+    setModoRecuperacion(false);
+    setPasoRecuperacion('CORREO');
+    setErrorRecuperacion(null);
+    setNuevaContrasena('');
+    setConfirmarContrasena('');
+    setRolRecuperacion(null);
+  };
+
+  const handleSolicitarCodigoRecuperacion = async (e) => {
+    e.preventDefault();
+    setErrorRecuperacion(null);
+
+    const emailLower = correoRecuperacion.toLowerCase().trim();
+    if (!emailLower) {
+      setErrorRecuperacion("Ingresa tu correo electrónico.");
+      return;
+    }
+
+    if (emailLower.includes('admin')) {
+      setErrorRecuperacion("El cambio de contraseña por código solo está habilitado para Cliente y Negocio.");
+      return;
+    }
+
+    let cuenta = buscarCuentaClienteONegocio(emailLower);
+
+    if (!cuenta) {
+      try {
+        const res = await api.post('/auth/verificar-correo-recuperacion', { correo: emailLower });
+        const rolApi = String(res?.data?.rol || '').toUpperCase();
+        if (rolApi === 'CLIENTE' || rolApi === 'NEGOCIO') {
+          cuenta = { rol: rolApi, origen: 'api' };
+        }
+      } catch {
+        // Sin endpoint disponible: se valida con registros locales
+      }
+    }
+
+    if (!cuenta) {
+      setErrorRecuperacion("No encontramos una cuenta de Cliente o Negocio registrada con ese correo.");
+      return;
+    }
+
+    setRolRecuperacion(cuenta.rol);
+    setPasoRecuperacion('CODIGO');
+  };
+
+  const handleCodigoRecuperacionVerificado = () => {
+    setErrorRecuperacion(null);
+    setPasoRecuperacion('NUEVA_CLAVE');
+  };
+
+  const handleGuardarNuevaContrasena = async (e) => {
+    e.preventDefault();
+    setErrorRecuperacion(null);
+
+    const mensajeInvalido = validarContrasenaSegura(nuevaContrasena);
+    if (mensajeInvalido) {
+      setErrorRecuperacion(mensajeInvalido);
+      return;
+    }
+
+    if (nuevaContrasena !== confirmarContrasena) {
+      setErrorRecuperacion("Las contraseñas no coinciden.");
+      return;
+    }
+
+    setGuardandoClave(true);
+    const emailLower = correoRecuperacion.toLowerCase().trim();
+
+    try {
+      await api.post('/auth/restablecer-password', {
+        correo: emailLower,
+        rol: rolRecuperacion,
+        nuevaContrasena
+      });
+    } catch {
+      // Si el backend no tiene este endpoint aún, actualizamos almacenamiento local
+    }
+
+    try {
+      if (rolRecuperacion === 'NEGOCIO') {
+        const comerciosLocales = JSON.parse(localStorage.getItem('comercios_registrados') || '[]');
+        const actualizados = comerciosLocales.map((c) =>
+          String(c?.correoDuenio || c?.correo || '').toLowerCase().trim() === emailLower
+            ? { ...c, contrasena: nuevaContrasena }
+            : c
+        );
+        localStorage.setItem('comercios_registrados', JSON.stringify(actualizados));
+      } else if (rolRecuperacion === 'CLIENTE') {
+        const clientesVerificados = JSON.parse(localStorage.getItem('clientes_verificados') || '[]');
+        const actualizados = clientesVerificados.map((cli) =>
+          String(cli?.correo || '').toLowerCase().trim() === emailLower
+            ? { ...cli, contrasena: nuevaContrasena }
+            : cli
+        );
+        localStorage.setItem('clientes_verificados', JSON.stringify(actualizados));
+      }
+    } catch {
+      // Ignorar error de storage
+    }
+
+    setGuardandoClave(false);
+    setLoginEmail(emailLower);
+    setLoginPassword('');
+    setAvisoClaveCambiada("✅ Contraseña actualizada con éxito. Ya puedes iniciar sesión.");
+    cerrarRecuperacion();
+  };
+
   const cerrarSesion = () => {
     setSesion(null);
     setModalPermisoInicial(false);
@@ -576,6 +787,8 @@ function App() {
     setLoginEmail('');
     setLoginPassword('');
     setLoginError(null);
+    setAvisoClaveCambiada(null);
+    cerrarRecuperacion();
   };
 
   const restaurantesFiltrados = restaurants.filter(r =>
@@ -599,14 +812,20 @@ function App() {
           <div className="flex items-center gap-2.5">
             <div
               onClick={() => { if (!sesion || sesion.rol === 'CLIENTE') setVistaActual('home'); }}
-              className="neon-btn-orange-reactive px-3.5 py-1.5 rounded-xl border border-amber-200/30 cursor-pointer select-none leading-none"
+              className="neon-btn-orange-reactive p-0.5 rounded-xl border border-amber-200/30 cursor-pointer select-none flex items-center justify-center w-11 h-11 overflow-hidden shrink-0"
+              title="SaborLocal"
             >
-              <span className="block text-sm sm:text-base font-black tracking-tight text-white drop-shadow-xs">
-                Sabor
-              </span>
-              <span className="block text-sm sm:text-base font-black tracking-tight text-amber-100 -mt-0.5 drop-shadow-xs">
-                Local
-              </span>
+              <img
+                src="/logoo.png"
+                alt="SaborLocal"
+                className="w-full h-full object-contain rounded-[10px]"
+                onError={(e) => {
+                  if (!e.currentTarget.dataset.fallback) {
+                    e.currentTarget.dataset.fallback = '1';
+                    e.currentTarget.src = '/logoo_2.jpeg';
+                  }
+                }}
+              />
             </div>
 
             <div
@@ -727,7 +946,7 @@ function App() {
               <div className="flex items-center gap-1.5 bg-[#122332] p-1 rounded-xl border border-white/15">
                 <button
                   type="button"
-                  onClick={() => setVistaAuth('login')}
+                  onClick={() => { cerrarRecuperacion(); setVistaAuth('login'); }}
                   className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${
                     vistaAuth === 'login'
                       ? 'neon-btn-orange text-white'
@@ -738,7 +957,7 @@ function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setVistaAuth('elegir-registro')}
+                  onClick={() => { cerrarRecuperacion(); setVistaAuth('elegir-registro'); }}
                   className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${
                     vistaAuth !== 'login'
                       ? 'neon-btn-orange text-white'
@@ -774,7 +993,109 @@ function App() {
         {!sesion ? (
           <div className="max-w-md mx-auto py-8">
 
-            {vistaAuth === 'login' && (
+            {vistaAuth === 'login' && modoRecuperacion && (
+              pasoRecuperacion === 'CODIGO' ? (
+                <VerificacionCodigo
+                  correo={correoRecuperacion}
+                  tipoRegistro={rolRecuperacion === 'NEGOCIO' ? 'Recuperar Negocio' : 'Recuperar Cliente'}
+                  onVerificado={handleCodigoRecuperacionVerificado}
+                  onCancelar={cerrarRecuperacion}
+                />
+              ) : (
+                <div className="neon-amber-card bg-[#0e1b26] p-7 rounded-2xl space-y-5">
+                  <div className="text-center space-y-1">
+                    <div className="icon-3d-pod w-12 h-12 rounded-2xl mx-auto flex items-center justify-center text-2xl mb-2">
+                      🔑
+                    </div>
+                    <h2 className="text-xl font-black text-white">
+                      {pasoRecuperacion === 'CORREO' ? 'Olvidaste tu Contraseña' : 'Nueva Contraseña'}
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      {pasoRecuperacion === 'CORREO'
+                        ? 'Solo para Cliente y Negocio. Te mandaremos un código a tu correo.'
+                        : `Código verificado para ${correoRecuperacion}. Escribe tu nueva contraseña.`}
+                    </p>
+                  </div>
+
+                  {errorRecuperacion && (
+                    <div className="bg-red-500/15 border border-red-400/35 text-red-200 p-3 rounded-xl text-center text-xs font-semibold">
+                      {errorRecuperacion}
+                    </div>
+                  )}
+
+                  {pasoRecuperacion === 'CORREO' ? (
+                    <form onSubmit={handleSolicitarCodigoRecuperacion} className="space-y-3.5">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-300 mb-1">
+                          Correo Electrónico (Cliente o Negocio)
+                        </label>
+                        <input
+                          type="email"
+                          value={correoRecuperacion}
+                          onChange={(e) => setCorreoRecuperacion(e.target.value)}
+                          placeholder="ej. tu_correo@mail.com"
+                          required
+                          className="w-full px-3.5 py-2.5 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="neon-btn-orange w-full text-white font-black py-2.5 rounded-xl text-xs transition cursor-pointer"
+                      >
+                        Enviar Código al Correo ✉️
+                      </button>
+                    </form>
+                  ) : (
+                    <form onSubmit={handleGuardarNuevaContrasena} className="space-y-3.5">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-300 mb-1">Nueva Contraseña</label>
+                        <input
+                          type="password"
+                          value={nuevaContrasena}
+                          onChange={(e) => setNuevaContrasena(e.target.value)}
+                          placeholder="Mín. 6 caracteres, con mayúscula o algún carácter"
+                          required
+                          className="w-full px-3.5 py-2.5 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                        />
+                        <p className="text-[10px] text-slate-400 mt-1">
+                          Mínimo 6 caracteres y debe llevar una mayúscula o algún carácter.
+                        </p>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-300 mb-1">Confirmar Contraseña</label>
+                        <input
+                          type="password"
+                          value={confirmarContrasena}
+                          onChange={(e) => setConfirmarContrasena(e.target.value)}
+                          placeholder="Repite tu contraseña"
+                          required
+                          className="w-full px-3.5 py-2.5 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={guardandoClave}
+                        className="neon-btn-orange w-full text-white font-black py-2.5 rounded-xl text-xs transition cursor-pointer disabled:opacity-50"
+                      >
+                        {guardandoClave ? "Guardando..." : "Cambiar Contraseña ✅"}
+                      </button>
+                    </form>
+                  )}
+
+                  <div className="text-center pt-2 border-t border-white/10">
+                    <button
+                      type="button"
+                      onClick={cerrarRecuperacion}
+                      className="text-xs text-slate-400 hover:text-white underline cursor-pointer"
+                    >
+                      ← Volver a Iniciar Sesión
+                    </button>
+                  </div>
+                </div>
+              )
+            )}
+
+            {vistaAuth === 'login' && !modoRecuperacion && (
               <div className="neon-amber-card bg-[#0e1b26] p-7 rounded-2xl space-y-5">
                 <div className="text-center space-y-1">
                   <div className="icon-3d-pod w-12 h-12 rounded-2xl mx-auto flex items-center justify-center text-2xl mb-2">
@@ -783,6 +1104,12 @@ function App() {
                   <h2 className="text-xl font-black text-white">Iniciar Sesión</h2>
                   <p className="text-xs text-slate-400">Ingresa a tu cuenta verificada en Sabor Local.</p>
                 </div>
+
+                {avisoClaveCambiada && (
+                  <div className="bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 p-3 rounded-xl text-center text-xs font-semibold">
+                    {avisoClaveCambiada}
+                  </div>
+                )}
 
                 {loginError && (
                   <div className="bg-red-500/15 border border-red-400/35 text-red-200 p-3 rounded-xl text-center text-xs font-semibold">
@@ -803,7 +1130,16 @@ function App() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1">Contraseña</label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-bold text-slate-300">Contraseña</label>
+                      <button
+                        type="button"
+                        onClick={abrirRecuperacion}
+                        className="text-[11px] font-bold text-amber-400 hover:text-amber-300 hover:underline cursor-pointer"
+                      >
+                        ¿Olvidaste tu contraseña?
+                      </button>
+                    </div>
                     <input
                       type="password"
                       value={loginPassword}
@@ -1053,7 +1389,7 @@ function App() {
                                   <img
                                     src={fotoPortada}
                                     alt={resto.nombreComercio}
-                                    className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                                    className="w-full h-full object-cover block group-hover:scale-105 transition duration-300"
                                     onError={(e) => {
                                       e.currentTarget.style.display = 'none';
                                     }}

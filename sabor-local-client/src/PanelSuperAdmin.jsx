@@ -1,5 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import api from './ApiClient';
+
+const MENSAJE_SIN_CONEXION_PANEL = 'Sin conexion tu panel se restablecera cuando regrese la conexion';
 
 const sincronizarCacheOfflineComercios = (listaComercios) => {
   try {
@@ -41,43 +43,108 @@ const sincronizarCacheOfflineComercios = (listaComercios) => {
 function PanelSuperAdmin({ temaClaro = false }) {
   const [comercios, setComercios] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState(() => (!navigator.onLine ? MENSAJE_SIN_CONEXION_PANEL : null));
   const [toastNoti, setToastNoti] = useState(null);
   const [confirmacionEliminar, setConfirmacionEliminar] = useState(null);
+  const cargandoRef = useRef(false);
+  const estadoSinConexionRef = useRef(!navigator.onLine);
 
   const mostrarToast = (mensaje, tipo = 'exito') => {
     setToastNoti({ mensaje, tipo });
     setTimeout(() => setToastNoti(null), 3500);
   };
 
-  const cargarComerciosAdmin = async () => {
+  const comprobarEnlaceRedYBackend = async () => {
+    if (!navigator.onLine) {
+      return false;
+    }
+
+    const baseUrlApi = (api?.defaults?.baseURL || 'http://localhost:5037/api').replace(/\/+$/, '');
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 1100);
+
     try {
-      const res = await api.get('/comercios/admin/todos');
-      const lista = Array.isArray(res.data) ? res.data : [];
-      setComercios(lista);
-      sincronizarCacheOfflineComercios(lista);
-      setError(null);
+      const res = await fetch(`${baseUrlApi}/comercios`, {
+        method: 'GET',
+        cache: 'no-store',
+        signal: controller.signal
+      });
+      clearTimeout(timeoutId);
+      return res.ok;
     } catch {
-      try {
-        const resAlt = await api.get('/comercios');
-        const listaAlt = Array.isArray(resAlt.data) ? resAlt.data : [];
-        setComercios(listaAlt);
-        sincronizarCacheOfflineComercios(listaAlt);
-        setError(null);
-      } catch {
-        setError("No se pudieron cargar las solicitudes de comercios.");
+      clearTimeout(timeoutId);
+      return false;
+    }
+  };
+
+  const vaciarDatosPorDesconexion = () => {
+    estadoSinConexionRef.current = true;
+    setError(MENSAJE_SIN_CONEXION_PANEL);
+    setComercios([]);
+    setConfirmacionEliminar(null);
+    setLoading(false);
+  };
+
+  const cargarComerciosAdmin = async () => {
+    if (cargandoRef.current) return;
+    cargandoRef.current = true;
+
+    try {
+      const enlaceActivo = await comprobarEnlaceRedYBackend();
+      if (!enlaceActivo) {
+        vaciarDatosPorDesconexion();
+        return;
       }
+
+      try {
+        const res = await api.get('/comercios/admin/todos');
+        const lista = Array.isArray(res.data) ? res.data : [];
+        setComercios(lista);
+        sincronizarCacheOfflineComercios(lista);
+      } catch {
+        try {
+          const resAlt = await api.get('/comercios');
+          const listaAlt = Array.isArray(resAlt.data) ? resAlt.data : [];
+          setComercios(listaAlt);
+          sincronizarCacheOfflineComercios(listaAlt);
+        } catch {
+          vaciarDatosPorDesconexion();
+          return;
+        }
+      }
+
+      estadoSinConexionRef.current = false;
+      setError(null);
     } finally {
+      cargandoRef.current = false;
       setLoading(false);
     }
   };
 
   useEffect(() => {
+    if (!navigator.onLine) {
+      vaciarDatosPorDesconexion();
+    }
+
+    const manejarPerdidaRed = () => {
+      vaciarDatosPorDesconexion();
+    };
+    const manejarReconexionRed = () => {
+      cargarComerciosAdmin();
+    };
+
+    window.addEventListener('offline', manejarPerdidaRed);
+    window.addEventListener('online', manejarReconexionRed);
+
     cargarComerciosAdmin();
     const intervalo = setInterval(() => {
       cargarComerciosAdmin();
-    }, 3000);
-    return () => clearInterval(intervalo);
+    }, 1000);
+    return () => {
+      window.removeEventListener('offline', manejarPerdidaRed);
+      window.removeEventListener('online', manejarReconexionRed);
+      clearInterval(intervalo);
+    };
   }, []);
 
   const cambiarEstadoComercio = async (id, nuevoEstado) => {
@@ -112,6 +179,18 @@ function PanelSuperAdmin({ temaClaro = false }) {
 
   return (
     <div className={`max-w-5xl mx-auto space-y-5 relative ${temaClaro ? 'text-slate-950' : 'text-slate-100'}`}>
+
+      {error && (
+        <div
+          className={`p-3.5 rounded-xl text-center text-xs font-bold border ${
+            temaClaro
+              ? 'bg-red-100 border-red-400 text-red-950'
+              : 'bg-red-500/15 border-red-400/50 text-red-200'
+          }`}
+        >
+          {error}
+        </div>
+      )}
 
       {toastNoti && (
         <div
@@ -196,18 +275,6 @@ function PanelSuperAdmin({ temaClaro = false }) {
           </span>
         </div>
       </div>
-
-      {error && (
-        <div
-          className={`p-3.5 rounded-xl text-center text-xs font-bold border ${
-            temaClaro
-              ? 'bg-red-100 border-red-400 text-red-950'
-              : 'bg-red-500/15 border-red-400/50 text-red-200'
-          }`}
-        >
-          {error}
-        </div>
-      )}
 
       <div
         className="bg-[#f3e5c6] text-[#18181b] p-5 sm:p-6 rounded-2xl border-2 border-amber-300/80 space-y-4"

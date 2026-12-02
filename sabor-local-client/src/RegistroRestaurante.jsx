@@ -1,7 +1,20 @@
+
 import { useState, useEffect, useRef } from 'react';
 import api from './ApiClient';
 import VerificacionCodigo from './VerificacionCodigo';
 import { marcarPrimeraVezPendiente } from './RegistroCliente';
+
+const validarContrasenaSegura = (clave) => {
+  const texto = String(clave || '');
+  if (texto.length < 6) {
+    return 'La contraseña debe tener al menos 6 caracteres.';
+  }
+  const tieneMayusculaOCaracterNoNumerico = /[A-Z]|[^0-9]/.test(texto);
+  if (!tieneMayusculaOCaracterNoNumerico) {
+    return 'La contraseña debe llevar una mayúscula o algún carácter.';
+  }
+  return null;
+};
 
 function RegistroRestaurante({ onRegistroExitoso }) {
   const [formData, setFormData] = useState({
@@ -53,6 +66,12 @@ function RegistroRestaurante({ onRegistroExitoso }) {
 
     if (formData.telefonoComercio.length !== 10) {
       setError("El teléfono del comercio debe tener exactamente 10 dígitos numéricos.");
+      return;
+    }
+
+    const errorContrasena = validarContrasenaSegura(formData.contrasena);
+    if (errorContrasena) {
+      setError(errorContrasena);
       return;
     }
 
@@ -256,9 +275,12 @@ function RegistroRestaurante({ onRegistroExitoso }) {
                   onChange={handleChange}
                   autoComplete="new-password"
                   required
-                  placeholder="••••••••"
+                  placeholder="Mayúscula o carácter"
                   className="w-full px-4 py-3 bg-[#070e14] border border-white/15 rounded-2xl text-xs text-white focus:outline-none focus:ring-2 focus:ring-amber-400 transition font-medium"
                 />
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Mínimo 6 caracteres y debe llevar una mayúscula o algún carácter.
+                </p>
               </div>
             </div>
           </div>

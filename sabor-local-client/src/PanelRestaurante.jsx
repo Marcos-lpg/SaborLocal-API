@@ -10,6 +10,12 @@ import {
 const EVENTO_PROMOCIONES_CAMBIADAS = 'saborlocal:promociones_cambiadas';
 const EVENTO_BANCO_CAMBIADO = 'saborlocal:banco_cambiado';
 const EVENTO_FOTOS_PLATILLOS_CAMBIADAS = 'saborlocal:fotos_platillos_cambiadas';
+const EVENTO_PORTADA_CAMBIADA = 'saborlocal:portada_cambiada';
+
+const MENSAJE_SIN_CONEXION_PANEL =
+  'Sin conexión: no podrás agregar menú, actualizar ni modificar tu panel del restaurante hasta que se restablezca la conexión.';
+const MENSAJE_BLOQUEO_SIN_CONEXION =
+  'Sin conexión tu panel se restablecera cuando regrese la conexión.';
 
 const leerPromocionesComercio = (claveId) => {
   try {
@@ -138,13 +144,20 @@ function SelectorDesplegable({
   onChange,
   opciones,
   temaClaro = false,
-  tInput = ''
+  tInput = '',
+  disabled = false
 }) {
   const [abierto, setAbierto] = useState(false);
   const contenedorRef = useRef(null);
 
   const opcionSeleccionada =
     opciones.find((op) => String(op.value) === String(valor)) || opciones[0];
+
+  useEffect(() => {
+    if (disabled && abierto) {
+      setAbierto(false);
+    }
+  }, [disabled, abierto]);
 
   useEffect(() => {
     if (!abierto) return;
@@ -176,10 +189,14 @@ function SelectorDesplegable({
     <div ref={contenedorRef} className="relative">
       <button
         type="button"
+        disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={abierto}
-        onClick={() => setAbierto((prev) => !prev)}
-        className={`w-full px-3.5 py-2 border rounded-xl text-xs font-bold flex items-center justify-between gap-2 text-left cursor-pointer focus:outline-none focus:ring-2 ${tInput}`}
+        onClick={() => {
+          if (disabled) return;
+          setAbierto((prev) => !prev);
+        }}
+        className={`w-full px-3.5 py-2 border rounded-xl text-xs font-bold flex items-center justify-between gap-2 text-left cursor-pointer focus:outline-none focus:ring-2 disabled:opacity-50 disabled:cursor-not-allowed ${tInput}`}
       >
         <span className="truncate">{opcionSeleccionada?.label || ''}</span>
         <span
@@ -191,7 +208,7 @@ function SelectorDesplegable({
         </span>
       </button>
 
-      {abierto && (
+      {abierto && !disabled && (
         <ul
           role="listbox"
           className={`absolute left-0 right-0 mt-1.5 z-30 rounded-xl border p-1 shadow-2xl overflow-hidden ${
@@ -247,9 +264,11 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   const [pedidos, setPedidos] = useState([]);
   const [repartidoresPorPedido, setRepartidoresPorPedido] = useState(() => leerRepartidoresGuardados(idReal));
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState(() => (!navigator.onLine ? MENSAJE_SIN_CONEXION_PANEL : null));
+  const [sinConexion, setSinConexion] = useState(() => !navigator.onLine);
   const [mensaje, setMensaje] = useState(null);
   const timerMensajeRef = useRef(null);
+  const estadoSinConexionRef = useRef(!navigator.onLine);
   const [confirmarEliminarPlatillo, setConfirmarEliminarPlatillo] = useState(null);
   const [confirmarCerrarCaja, setConfirmarCerrarCaja] = useState(false);
 
@@ -302,6 +321,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   const [procesandoFotoPlatillo, setProcesandoFotoPlatillo] = useState(false);
   const [guardandoConfig, setGuardandoConfig] = useState(false);
   const configCargadaRef = useRef(false);
+  const cargandoRef = useRef(false);
 
   const tPrincipal = temaClaro ? 'text-slate-950' : 'text-white';
   const tSecundario = temaClaro ? 'text-slate-800' : 'text-slate-300';
@@ -310,11 +330,11 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   const tSubAcento = temaClaro ? 'text-amber-950' : 'text-amber-300';
   const tRepartidor = temaClaro ? 'text-cyan-900' : 'text-cyan-300';
   const tInput = temaClaro
-    ? 'bg-[#faf8f4] border-slate-300 text-slate-950 placeholder:text-slate-500 focus:ring-amber-500'
-    : 'bg-[#070e14] border-white/15 text-white focus:ring-amber-400';
+    ? 'bg-[#faf8f4] border-slate-300 text-slate-950 placeholder:text-slate-500 focus:ring-amber-500 disabled:opacity-50 disabled:cursor-not-allowed'
+    : 'bg-[#070e14] border-white/15 text-white focus:ring-amber-400 disabled:opacity-50 disabled:cursor-not-allowed';
   const tInputPromo = temaClaro
-    ? 'bg-[#faf8f4] border-slate-300 text-slate-950 placeholder:text-slate-500 focus:ring-amber-500'
-    : 'bg-[#0e1b26] border-white/15 text-white focus:ring-amber-400';
+    ? 'bg-[#faf8f4] border-slate-300 text-slate-950 placeholder:text-slate-500 focus:ring-amber-500 disabled:opacity-50 disabled:cursor-not-allowed'
+    : 'bg-[#0e1b26] border-white/15 text-white focus:ring-amber-400 disabled:opacity-50 disabled:cursor-not-allowed';
   const tCajaSub = temaClaro
     ? 'bg-[#f0ece3] border-slate-200 text-slate-950'
     : 'bg-[#070e14] border-white/10 text-slate-100';
@@ -333,6 +353,57 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     };
   }, []);
 
+  const verificarConexionActiva = async () => {
+    if (!navigator.onLine) {
+      return false;
+    }
+    const baseUrlApi = (api?.defaults?.baseURL || 'http://localhost:5037/api').replace(/\/+$/, '');
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 1100);
+    try {
+      const res = await fetch(`${baseUrlApi}/comercios`, {
+        method: 'GET',
+        cache: 'no-store',
+        signal: controller.signal
+      });
+      clearTimeout(timeoutId);
+      return res.ok;
+    } catch {
+      clearTimeout(timeoutId);
+      return false;
+    }
+  };
+
+  const vaciarDatosPorDesconexion = () => {
+    estadoSinConexionRef.current = true;
+    setSinConexion(true);
+    setError(MENSAJE_SIN_CONEXION_PANEL);
+    setEditandoId(null);
+    setEditandoPromoId(null);
+    setPedidos([]);
+    setProductos([]);
+    setNuevaAlertaPedido(false);
+    setUltimoConteoPedidos(0);
+    setConfirmarCerrarCaja(false);
+    setConfirmarEliminarPlatillo(null);
+    setLoading(false);
+  };
+
+  const bloquearSiSinConexion = async () => {
+    if (sinConexion || !navigator.onLine) {
+      vaciarDatosPorDesconexion();
+      mostrarMensaje(MENSAJE_BLOQUEO_SIN_CONEXION, 3500);
+      return true;
+    }
+    const conectado = await verificarConexionActiva();
+    if (!conectado) {
+      vaciarDatosPorDesconexion();
+      mostrarMensaje(MENSAJE_BLOQUEO_SIN_CONEXION, 3500);
+      return true;
+    }
+    return false;
+  };
+
   const persistirPortadaLocal = (urlPortada, nombreActual = tituloNegocio) => {
     try {
       const claves = new Set([String(idReal)]);
@@ -346,6 +417,17 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
           localStorage.removeItem(`saborlocal_portada_${clave}`);
         }
       });
+
+      window.dispatchEvent(
+        new CustomEvent(EVENTO_PORTADA_CAMBIADA, {
+          detail: {
+            comercioId: idReal,
+            nombreComercio: nombreActual,
+            correoDuenio: correoNegocio,
+            portadaUrl: urlPortada || ''
+          }
+        })
+      );
     } catch {
       // Ignorar error local
     }
@@ -389,6 +471,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   }, [idReal]);
 
   const handleRepartidorChange = (idPedido, nombreRepartidor) => {
+    if (sinConexion || !navigator.onLine) return;
     setRepartidoresPorPedido((prev) => {
       const siguiente = { ...prev, [idPedido]: nombreRepartidor };
       try {
@@ -502,6 +585,8 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   }, [idReal, correoNegocio, nombreComercio]);
 
   const handleCambiarModalidad = async (nuevaModalidad) => {
+    if (await bloquearSiSinConexion()) return;
+
     setModalidadServicio(nuevaModalidad);
     guardarModalidadLocal(idReal, nuevaModalidad);
     if (tituloNegocio) guardarModalidadLocal(tituloNegocio, nuevaModalidad);
@@ -525,8 +610,9 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     setDatosBanco(bancoLeido);
   }, [idReal, tituloNegocio, correoNegocio]);
 
-  const guardarDatosBanco = (e) => {
+  const guardarDatosBanco = async (e) => {
     e.preventDefault();
+    if (await bloquearSiSinConexion()) return;
     if (guardandoBanco) return;
 
     setGuardandoBanco(true);
@@ -565,6 +651,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   };
 
   const handlePromoInputChange = (e) => {
+    if (sinConexion || !navigator.onLine) return;
     const { name, value, type, checked } = e.target;
     setPromoForm({
       ...promoForm,
@@ -572,8 +659,9 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     });
   };
 
-  const handleGuardarPromocion = (e) => {
+  const handleGuardarPromocion = async (e) => {
     e.preventDefault();
+    if (await bloquearSiSinConexion()) return;
     if (!promoForm.titulo.trim()) return;
 
     const precioNum = promoForm.precioPromo !== '' ? parseFloat(promoForm.precioPromo) : null;
@@ -614,7 +702,8 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     });
   };
 
-  const iniciarEdicionPromo = (promo) => {
+  const iniciarEdicionPromo = async (promo) => {
+    if (await bloquearSiSinConexion()) return;
     setEditandoPromoId(promo.id);
     setPromoForm({
       titulo: promo.titulo || '',
@@ -634,7 +723,8 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     });
   };
 
-  const alternarEstadoPromo = (promoId) => {
+  const alternarEstadoPromo = async (promoId) => {
+    if (await bloquearSiSinConexion()) return;
     const actualizada = promociones.map((p) =>
       p.id === promoId ? { ...p, disponible: !p.disponible } : p
     );
@@ -642,7 +732,8 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     mostrarMensaje("🔄 Estado de la promoción actualizado.", 3500);
   };
 
-  const eliminarPromocion = (promoId) => {
+  const eliminarPromocion = async (promoId) => {
+    if (await bloquearSiSinConexion()) return;
     const actualizada = promociones.filter((p) => p.id !== promoId);
     if (editandoPromoId === promoId) {
       cancelarEdicionPromo();
@@ -651,8 +742,21 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     mostrarMensaje("🗑️ Promoción eliminada.", 3500);
   };
 
+  const comprobarEnlaceRedYBackend = async () => {
+    return verificarConexionActiva();
+  };
+
   const cargarDatosRestaurante = async () => {
+    if (cargandoRef.current) return;
+    cargandoRef.current = true;
+
     try {
+      const enlaceActivo = await comprobarEnlaceRedYBackend();
+      if (!enlaceActivo) {
+        vaciarDatosPorDesconexion();
+        return;
+      }
+
       try {
         const resCom = await api.get(`/comercios/${idReal}`);
         const com = resCom.data;
@@ -678,7 +782,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
               envioGratis: com.envioGratis !== false,
               costoEnvio: String(com.costoEnvio ?? 0),
               logoUrl: com.logoUrl || '',
-              portadaUrl: com.portadaUrl || portadaGuardada || ''
+              portadaUrl: com.portadaUrl || com.PortadaUrl || portadaGuardada || ''
             });
             configCargadaRef.current = true;
           }
@@ -687,21 +791,23 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
         // Si falla la carga puntual del comercio, continuamos con productos y pedidos
       }
 
+      let listaProductos = [];
       try {
         const resProd = await api.get(`/productos/comercio/${idReal}`);
-        if (resProd.data && resProd.data.length > 0) {
-          setProductos(resProd.data);
-        } else {
+        listaProductos = Array.isArray(resProd.data) ? resProd.data : [];
+        if (listaProductos.length === 0) {
           const resGen = await api.get('/productos');
-          setProductos(resGen.data);
+          listaProductos = Array.isArray(resGen.data) ? resGen.data : [];
         }
       } catch {
         const resGen = await api.get('/productos');
-        setProductos(resGen.data);
+        listaProductos = Array.isArray(resGen.data) ? resGen.data : [];
       }
 
       const resPedidos = await api.get(`/pedidos/comercio/${idReal}`);
-      const listaPedidos = (resPedidos.data || []).filter(p => p.tenantId === idReal || !p.tenantId);
+      const listaPedidos = (Array.isArray(resPedidos.data) ? resPedidos.data : []).filter(
+        p => p.tenantId === idReal || !p.tenantId
+      );
 
       const recibidosActuales = listaPedidos.filter(p => p.estado === 'RECIBIDO' || p.estado === 'PENDIENTE').length;
       if (ultimoConteoPedidos > 0 && recibidosActuales > ultimoConteoPedidos) {
@@ -709,23 +815,48 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
         setTimeout(() => setNuevaAlertaPedido(false), 7000);
       }
       setUltimoConteoPedidos(recibidosActuales);
+      setProductos(listaProductos);
       setPedidos(listaPedidos);
+
+      estadoSinConexionRef.current = false;
+      setSinConexion(false);
       setError(null);
     } catch (err) {
       console.error("Error al cargar datos del panel:", err);
-      setError("No se pudieron cargar los datos del restaurante.");
+      vaciarDatosPorDesconexion();
     } finally {
+      cargandoRef.current = false;
       setLoading(false);
     }
   };
 
   useEffect(() => {
+    if (!navigator.onLine) {
+      vaciarDatosPorDesconexion();
+    }
+
+    const manejarPerdidaRed = () => {
+      vaciarDatosPorDesconexion();
+    };
+    const manejarReconexionRed = () => {
+      cargarDatosRestaurante();
+    };
+
+    window.addEventListener('offline', manejarPerdidaRed);
+    window.addEventListener('online', manejarReconexionRed);
+
     cargarDatosRestaurante();
-    const intervalo = setInterval(cargarDatosRestaurante, 3000);
-    return () => clearInterval(intervalo);
+    const intervalo = setInterval(cargarDatosRestaurante, 1000);
+    return () => {
+      window.removeEventListener('offline', manejarPerdidaRed);
+      window.removeEventListener('online', manejarReconexionRed);
+      clearInterval(intervalo);
+    };
   }, [idReal, ultimoConteoPedidos]);
 
   const ejecutarCambioCaja = async (abrir) => {
+    if (await bloquearSiSinConexion()) return;
+
     setConfirmarCerrarCaja(false);
     setCambiandoCaja(true);
     setError(null);
@@ -742,13 +873,14 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       cargarDatosRestaurante();
     } catch (err) {
       console.error("Error al actualizar estado de caja:", err);
-      setError("No se pudo actualizar el estado de la caja en el servidor.");
+      vaciarDatosPorDesconexion();
     } finally {
       setCambiandoCaja(false);
     }
   };
 
   const handleToggleCaja = async (abrir) => {
+    if (await bloquearSiSinConexion()) return;
     if (!abrir) {
       setConfirmarCerrarCaja(true);
       return;
@@ -759,6 +891,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   const handleLogoChange = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
+    if (await bloquearSiSinConexion()) return;
     if (!file) return;
 
     setProcesandoLogo(true);
@@ -775,6 +908,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   const handlePortadaChange = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
+    if (await bloquearSiSinConexion()) return;
     if (!file) return;
 
     setProcesandoPortada(true);
@@ -792,6 +926,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   const handleFotoPlatilloChange = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
+    if (await bloquearSiSinConexion()) return;
     if (!file) return;
 
     setProcesandoFotoPlatillo(true);
@@ -807,6 +942,8 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
 
   const handleGuardarConfiguracion = async (e) => {
     e.preventDefault();
+    if (await bloquearSiSinConexion()) return;
+
     setGuardandoConfig(true);
     setError(null);
 
@@ -825,19 +962,21 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       cargarDatosRestaurante();
     } catch (err) {
       console.error("Error al guardar configuración:", err);
-      setError("No se pudo guardar la configuración del restaurante.");
+      vaciarDatosPorDesconexion();
     } finally {
       setGuardandoConfig(false);
     }
   };
 
   const handleInputChange = (e) => {
+    if (sinConexion || !navigator.onLine) return;
     const { name, value, type, checked } = e.target;
     setFormData({ ...formData, [name]: type === 'checkbox' ? checked : value });
   };
 
   const handleGuardarProducto = async (e) => {
     e.preventDefault();
+    if (await bloquearSiSinConexion()) return;
     if (procesandoFotoPlatillo) return;
 
     try {
@@ -870,11 +1009,12 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       setFormData({ nombre: '', descripcion: '', precio: '', disponible: true, imagenUrl: '' });
       cargarDatosRestaurante();
     } catch {
-      setError("No se pudo guardar el producto.");
+      vaciarDatosPorDesconexion();
     }
   };
 
-  const iniciarEdicion = (prod) => {
+  const iniciarEdicion = async (prod) => {
+    if (await bloquearSiSinConexion()) return;
     const fotoActual = prod.imagenUrl || prod.ImagenUrl || fotosPlatillos[String(prod.id)] || '';
     setEditandoId(prod.id);
     setFormData({
@@ -893,6 +1033,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   };
 
   const confirmarEliminarProducto = async () => {
+    if (await bloquearSiSinConexion()) return;
     if (!confirmarEliminarPlatillo) return;
     const { id, nombre } = confirmarEliminarPlatillo;
     setConfirmarEliminarPlatillo(null);
@@ -903,11 +1044,13 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       mostrarMensaje(`Platillo '${nombre}' eliminado del menú.`, 3500);
       cargarDatosRestaurante();
     } catch {
-      setError("No se pudo eliminar el producto.");
+      vaciarDatosPorDesconexion();
     }
   };
 
   const cambiarEstadoPedido = async (idPedido, nuevoEstado) => {
+    if (await bloquearSiSinConexion()) return;
+
     const repartidorLimpio = String(repartidoresPorPedido[idPedido] ?? '').trim();
     const esRecogerPedido = String(
       pedidos.find(p => p.id === idPedido)?.direccionCliente || ''
@@ -926,13 +1069,14 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       });
       cargarDatosRestaurante();
     } catch {
-      setError("No se pudo actualizar el estado del pedido.");
+      vaciarDatosPorDesconexion();
     }
   };
 
   const modalidadUpper = String(modalidadServicio || 'LOCAL_Y_DOMICILIO').toUpperCase().trim();
   const esSoloLocal = modalidadUpper === 'SOLO_LOCAL';
   const permiteRecoger = modalidadUpper === 'DOMICILIO_Y_RECOGER';
+  const panelBloqueadoSinConexion = sinConexion || !navigator.onLine;
 
   const pedidosRecibidos = pedidos.filter(p => p.estado === 'RECIBIDO' || p.estado === 'PENDIENTE');
   const pedidosEnPreparacion = pedidos.filter(p => p.estado === 'EN_PREPARACION' || p.estado === 'PREPARANDO');
@@ -980,6 +1124,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
         ref={inputLogoRef}
         type="file"
         accept="image/*"
+        disabled={panelBloqueadoSinConexion}
         onChange={handleLogoChange}
         className="hidden"
       />
@@ -987,6 +1132,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
         ref={inputPortadaRef}
         type="file"
         accept="image/*"
+        disabled={panelBloqueadoSinConexion}
         onChange={handlePortadaChange}
         className="hidden"
       />
@@ -994,11 +1140,24 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
         ref={inputPlatilloRef}
         type="file"
         accept="image/*"
+        disabled={panelBloqueadoSinConexion}
         onChange={handleFotoPlatilloChange}
         className="hidden"
       />
 
-      {nuevaAlertaPedido && !esSoloLocal && (
+      {error && (
+        <div
+          className={`p-3.5 rounded-xl text-center text-xs font-bold border ${
+            temaClaro
+              ? 'bg-red-100 border-red-400 text-red-950'
+              : 'bg-red-500/15 border-red-400/50 text-red-200'
+          }`}
+        >
+          {error}
+        </div>
+      )}
+
+      {nuevaAlertaPedido && !esSoloLocal && !panelBloqueadoSinConexion && (
         <div className="neon-btn-orange text-white p-3.5 rounded-2xl flex items-center justify-between animate-bounce z-50">
           <div className="flex items-center gap-2.5">
             <span className="text-xl">🚨</span>
@@ -1050,11 +1209,17 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
           <div>
             <div className="flex flex-wrap items-center gap-1.5 mb-1">
               <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-black uppercase border ${
-                estaAbierto
+                panelBloqueadoSinConexion
+                  ? 'bg-red-500/20 text-red-300 border-red-400/40'
+                  : estaAbierto
                   ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
                   : 'bg-red-500/20 text-red-300 border-red-400/40'
               }`}>
-                {estaAbierto ? '🟢 Abierto' : '🔴 Cerrado'}
+                {panelBloqueadoSinConexion
+                  ? '🔴 Sin conexión'
+                  : estaAbierto
+                  ? '🟢 Abierto'
+                  : '🔴 Cerrado'}
               </span>
               {calificacionStats.total > 0 && (
                 <span className="bg-[#070e14]/80 text-amber-300 border border-amber-400/40 text-[10px] px-2.5 py-0.5 rounded-full font-black">
@@ -1106,24 +1271,28 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                 className="text-[10px] font-semibold mt-0.5"
                 style={{ color: '#fef3c7' }}
               >
-                {estaAbierto ? `${pedidosCompletados.length} órdenes completadas` : 'Turno cerrado • Inicia ventas'}
+                {panelBloqueadoSinConexion
+                  ? 'Sin señal • Panel bloqueado'
+                  : estaAbierto
+                  ? `${pedidosCompletados.length} órdenes completadas`
+                  : 'Turno cerrado • Inicia ventas'}
               </p>
             </div>
             {estaAbierto ? (
               <button
                 type="button"
-                disabled={cambiandoCaja}
+                disabled={cambiandoCaja || panelBloqueadoSinConexion}
                 onClick={() => handleToggleCaja(false)}
-                className="w-full bg-red-600 hover:bg-red-700 text-white font-black py-1.5 px-3 rounded-xl text-[11px] transition cursor-pointer disabled:opacity-50"
+                className="w-full bg-red-600 hover:bg-red-700 text-white font-black py-1.5 px-3 rounded-xl text-[11px] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {cambiandoCaja ? 'Cerrando...' : '🔒 Cerrar Día / Caja'}
               </button>
             ) : (
               <button
                 type="button"
-                disabled={cambiandoCaja}
+                disabled={cambiandoCaja || panelBloqueadoSinConexion}
                 onClick={() => handleToggleCaja(true)}
-                className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-black py-1.5 px-3 rounded-xl text-[11px] transition cursor-pointer disabled:opacity-50"
+                className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-black py-1.5 px-3 rounded-xl text-[11px] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {cambiandoCaja ? 'Abriendo...' : '🟢 Iniciar Ventas (Abrir)'}
               </button>
@@ -1141,17 +1310,6 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
           }`}
         >
           {mensaje}
-        </div>
-      )}
-      {error && (
-        <div
-          className={`p-3 rounded-xl text-xs font-bold border ${
-            temaClaro
-              ? 'bg-red-100 border-red-400 text-red-950'
-              : 'bg-red-500/15 border-red-400/50 text-red-200'
-          }`}
-        >
-          {error}
         </div>
       )}
 
@@ -1323,7 +1481,9 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                   {loading && pedidos.length === 0 ? (
                     <p className="text-[11px] text-emerald-100/70 text-center py-6">Cargando...</p>
                   ) : pedidosRecibidos.length === 0 ? (
-                    <p className="text-[11px] text-emerald-100/70 text-center py-6 font-medium">Sin pedidos en este estado</p>
+                    <p className="text-[11px] text-emerald-100/70 text-center py-6 font-medium">
+                      {panelBloqueadoSinConexion ? 'Sin conexión: esperando señal' : 'Sin pedidos en este estado'}
+                    </p>
                   ) : (
                     pedidosRecibidos.map(ped => {
                       const imagenComprobante = ped.comprobanteUrl || ped.comprobante || ped.imagenComprobante || ped.voucher || ped.urlComprobante;
@@ -1364,8 +1524,9 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                           </div>
                           <button
                             type="button"
+                            disabled={panelBloqueadoSinConexion}
                             onClick={() => cambiarEstadoPedido(ped.id, 'EN_PREPARACION')}
-                            className="w-full bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-black py-1.5 rounded-full transition cursor-pointer shadow-[0_0_12px_rgba(16,185,129,0.5)]"
+                            className="w-full bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-black py-1.5 rounded-full transition cursor-pointer shadow-[0_0_12px_rgba(16,185,129,0.5)] disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             Preparar →
                           </button>
@@ -1390,7 +1551,9 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                   </div>
 
                   {pedidosEnPreparacion.length === 0 ? (
-                    <p className="text-[11px] text-emerald-100/70 text-center py-6 font-medium">Sin pedidos en este estado</p>
+                    <p className="text-[11px] text-emerald-100/70 text-center py-6 font-medium">
+                      {panelBloqueadoSinConexion ? 'Sin conexión: esperando señal' : 'Sin pedidos en este estado'}
+                    </p>
                   ) : (
                     pedidosEnPreparacion.map(ped => {
                       const esRecoger = String(ped.direccionCliente || '').toLowerCase().includes('recoger');
@@ -1421,9 +1584,10 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                               <input
                                 type="text"
                                 value={repActual}
+                                disabled={panelBloqueadoSinConexion}
                                 onChange={(e) => handleRepartidorChange(ped.id, e.target.value)}
                                 placeholder="Nombre del repartidor"
-                                className="w-full px-2.5 py-1.5 bg-slate-100 border border-slate-300 rounded-lg text-[11px] text-slate-900 font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                className="w-full px-2.5 py-1.5 bg-slate-100 border border-slate-300 rounded-lg text-[11px] text-slate-900 font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-50"
                               />
                             </div>
                           )}
@@ -1434,8 +1598,9 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                           </div>
                           <button
                             type="button"
+                            disabled={panelBloqueadoSinConexion}
                             onClick={() => cambiarEstadoPedido(ped.id, 'HACIA_DOMICILIO')}
-                            className="w-full bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-black py-1.5 rounded-full transition cursor-pointer shadow-[0_0_12px_rgba(16,185,129,0.5)]"
+                            className="w-full bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-black py-1.5 rounded-full transition cursor-pointer shadow-[0_0_12px_rgba(16,185,129,0.5)] disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             {esRecoger ? 'Listo para Recoger 🛍️' : 'Enviar a Domicilio 🛵'}
                           </button>
@@ -1460,7 +1625,9 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                   </div>
 
                   {pedidosHaciaDomicilio.length === 0 ? (
-                    <p className="text-[11px] text-emerald-100/70 text-center py-6 font-medium">Sin pedidos en este estado</p>
+                    <p className="text-[11px] text-emerald-100/70 text-center py-6 font-medium">
+                      {panelBloqueadoSinConexion ? 'Sin conexión: esperando señal' : 'Sin pedidos en este estado'}
+                    </p>
                   ) : (
                     pedidosHaciaDomicilio.map(ped => {
                       const nombreRep = obtenerNombreRepartidorPedido(ped, repartidoresPorPedido);
@@ -1489,8 +1656,9 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                           </div>
                           <button
                             type="button"
+                            disabled={panelBloqueadoSinConexion}
                             onClick={() => cambiarEstadoPedido(ped.id, 'COMPLETADO')}
-                            className="neon-btn-orange w-full text-white text-[11px] font-black py-1.5 rounded-full transition cursor-pointer"
+                            className="neon-btn-orange w-full text-white text-[11px] font-black py-1.5 rounded-full transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             Completar / Entregado ✅
                           </button>
@@ -1512,7 +1680,11 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
               </h3>
               {ventasPorPlatilloYRepartidor.length === 0 ? (
                 <div className={`p-6 rounded-xl text-center border border-dashed ${temaClaro ? 'bg-[#faf8f4] border-slate-300' : 'bg-[#070e14] border-white/15'}`}>
-                  <p className={`text-xs font-medium ${tSuave}`}>Aún no hay ventas completadas hoy.</p>
+                  <p className={`text-xs font-medium ${tSuave}`}>
+                    {panelBloqueadoSinConexion
+                      ? 'Sin conexión: los datos de ventas aparecerán cuando se restablezca la conexión.'
+                      : 'Aún no hay ventas completadas hoy.'}
+                  </p>
                 </div>
               ) : (
                 <div className="overflow-x-auto">
@@ -1554,12 +1726,20 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
           {seccionVisible === 'MENU' && (
             <div className="space-y-5">
               <div className={`neon-amber-card p-5 sm:p-6 rounded-2xl ${temaClaro ? 'bg-[#f6f3ec] text-slate-950' : 'bg-[#0e1b26] text-slate-100'}`}>
-                <h3 className={`text-sm font-black mb-3.5 flex items-center gap-2 ${tPrincipal}`}>
-                  <span className="icon-3d-pod w-8 h-8 rounded-xl flex items-center justify-center text-base">
-                    {editandoId ? "✏️" : "➕"}
-                  </span>
-                  <span>{editandoId ? "Editar Platillo" : "Registrar Nuevo Platillo al Menú"}</span>
-                </h3>
+                <div className="mb-3.5">
+                  <h3 className={`text-sm font-black flex items-center gap-2 ${tPrincipal}`}>
+                    <span className="icon-3d-pod w-8 h-8 rounded-xl flex items-center justify-center text-base">
+                      {editandoId ? "✏️" : "➕"}
+                    </span>
+                    <span>{editandoId ? "Editar Platillo" : "Registrar Nuevo Platillo al Menú"}</span>
+                  </h3>
+                  {panelBloqueadoSinConexion && (
+                    <p className={`text-[11px] font-bold mt-1 ${temaClaro ? 'text-rose-700' : 'text-rose-300'}`}>
+                      {MENSAJE_SIN_CONEXION_PANEL}
+                    </p>
+                  )}
+                </div>
+
                 <form onSubmit={handleGuardarProducto} className="space-y-3.5">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div className="sm:col-span-2">
@@ -1569,6 +1749,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                         name="nombre"
                         value={formData.nombre}
                         onChange={handleInputChange}
+                        disabled={panelBloqueadoSinConexion}
                         required
                         className={`w-full px-3.5 py-2 border rounded-xl text-xs focus:outline-none focus:ring-2 font-medium ${tInput}`}
                       />
@@ -1581,6 +1762,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                         name="precio"
                         value={formData.precio}
                         onChange={handleInputChange}
+                        disabled={panelBloqueadoSinConexion}
                         required
                         className={`w-full px-3.5 py-2 border rounded-xl text-xs focus:outline-none focus:ring-2 font-medium ${tInput}`}
                       />
@@ -1593,6 +1775,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                       name="descripcion"
                       value={formData.descripcion}
                       onChange={handleInputChange}
+                      disabled={panelBloqueadoSinConexion}
                       className={`w-full px-3.5 py-2 border rounded-xl text-xs focus:outline-none focus:ring-2 font-medium ${tInput}`}
                     />
                   </div>
@@ -1612,8 +1795,9 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
+                          disabled={panelBloqueadoSinConexion}
                           onClick={() => inputPlatilloRef.current?.click()}
-                          className={`border border-amber-400/35 font-bold px-3 py-1.5 rounded-lg text-[11px] transition cursor-pointer ${
+                          className={`border border-amber-400/35 font-bold px-3 py-1.5 rounded-lg text-[11px] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                             temaClaro
                               ? 'bg-amber-100 hover:bg-amber-200 text-amber-950'
                               : 'bg-[#172836] hover:bg-[#1f3446] text-amber-200'
@@ -1621,7 +1805,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                         >
                           🖼️ Elegir foto de galería
                         </button>
-                        {formData.imagenUrl && !procesandoFotoPlatillo && (
+                        {formData.imagenUrl && !procesandoFotoPlatillo && !panelBloqueadoSinConexion && (
                           <button
                             type="button"
                             onClick={() => setFormData((prev) => ({ ...prev, imagenUrl: '' }))}
@@ -1640,8 +1824,8 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                   <div className="flex gap-2.5 pt-1">
                     <button
                       type="submit"
-                      disabled={procesandoFotoPlatillo}
-                      className="neon-btn-orange text-white font-black px-5 py-2 rounded-xl text-xs transition cursor-pointer disabled:opacity-50"
+                      disabled={procesandoFotoPlatillo || panelBloqueadoSinConexion}
+                      className="neon-btn-orange text-white font-black px-5 py-2 rounded-xl text-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {editandoId ? "Actualizar Platillo" : "Guardar en el Menú"}
                     </button>
@@ -1668,7 +1852,9 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                   <span>Menú Publicado Actual</span>
                 </h3>
                 {productos.length === 0 ? (
-                  <p className={`text-center py-6 text-xs font-medium ${tSuave}`}>No hay platillos registrados.</p>
+                  <p className={`text-center py-6 text-xs font-medium ${tSuave}`}>
+                    {panelBloqueadoSinConexion ? MENSAJE_SIN_CONEXION_PANEL : 'No hay platillos registrados.'}
+                  </p>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     {productos.map(prod => {
@@ -1692,16 +1878,18 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                           <div className="flex gap-1.5 shrink-0">
                             <button
                               type="button"
+                              disabled={panelBloqueadoSinConexion}
                               onClick={() => iniciarEdicion(prod)}
-                              className="icon-3d-pod p-1.5 rounded-lg hover:brightness-110 transition text-xs cursor-pointer"
+                              className="icon-3d-pod p-1.5 rounded-lg hover:brightness-110 transition text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                               title="Editar"
                             >
                               ✏️
                             </button>
                             <button
                               type="button"
+                              disabled={panelBloqueadoSinConexion}
                               onClick={() => setConfirmarEliminarPlatillo({ id: prod.id, nombre: prod.nombre })}
-                              className="icon-3d-pod p-1.5 rounded-lg hover:border-red-400/60 transition text-xs cursor-pointer"
+                              className="icon-3d-pod p-1.5 rounded-lg hover:border-red-400/60 transition text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                               title="Eliminar"
                             >
                               🗑️
@@ -1724,8 +1912,10 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                     <span className="icon-3d-pod w-8 h-8 rounded-xl flex items-center justify-center text-base">🔥</span>
                     <span>Promociones del Negocio</span>
                   </h3>
-                  <p className={`text-[11px] mt-0.5 ${tSuave}`}>
-                    Publica promociones y cámbialas entre disponible o agotada cuando se terminen.
+                  <p className={`text-[11px] mt-0.5 ${panelBloqueadoSinConexion ? (temaClaro ? 'text-rose-700 font-bold' : 'text-rose-300 font-bold') : tSuave}`}>
+                    {panelBloqueadoSinConexion
+                      ? MENSAJE_SIN_CONEXION_PANEL
+                      : 'Publica promociones y cámbialas entre disponible o agotada cuando se terminen.'}
                   </p>
                 </div>
                 <span className={`text-[10px] font-extrabold px-3 py-1 rounded-full border ${
@@ -1746,6 +1936,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                       name="titulo"
                       value={promoForm.titulo}
                       onChange={handlePromoInputChange}
+                      disabled={panelBloqueadoSinConexion}
                       placeholder="Ej. 2x1 en Hamburguesas Clásicas"
                       required
                       className={`w-full px-3.5 py-2 border rounded-xl text-xs focus:outline-none focus:ring-2 font-medium ${tInputPromo}`}
@@ -1761,6 +1952,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                       name="precioPromo"
                       value={promoForm.precioPromo}
                       onChange={handlePromoInputChange}
+                      disabled={panelBloqueadoSinConexion}
                       placeholder="Ej. 99.00"
                       className={`w-full px-3.5 py-2 border rounded-xl text-xs focus:outline-none focus:ring-2 font-medium ${tInputPromo}`}
                     />
@@ -1774,48 +1966,41 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                     name="descripcion"
                     value={promoForm.descripcion}
                     onChange={handlePromoInputChange}
+                    disabled={panelBloqueadoSinConexion}
                     placeholder="Ej. Válido hoy hasta agotar existencias."
                     className={`w-full px-3.5 py-2 border rounded-xl text-xs focus:outline-none focus:ring-2 font-medium ${tInputPromo}`}
                   />
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                  <label className={`inline-flex items-center gap-2 text-xs font-bold cursor-pointer ${tPrincipal}`}>
-                    <input
-                      type="checkbox"
-                      name="disponible"
-                      checked={promoForm.disponible}
-                      onChange={handlePromoInputChange}
-                      className="rounded accent-emerald-500 w-4 h-4 cursor-pointer"
-                    />
-                    <span>Marcar como promoción disponible</span>
-                  </label>
-
-                  <div className="flex gap-2">
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="submit"
+                    disabled={panelBloqueadoSinConexion}
+                    className="neon-btn-orange text-white font-black px-4 py-2 rounded-xl text-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {editandoPromoId ? 'Guardar Cambios' : 'Publicar Promoción'}
+                  </button>
+                  {editandoPromoId && (
                     <button
-                      type="submit"
-                      className="neon-btn-orange text-white font-black px-4 py-2 rounded-xl text-xs transition cursor-pointer"
+                      type="button"
+                      onClick={cancelarEdicionPromo}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                        temaClaro
+                          ? 'bg-slate-200 hover:bg-slate-300 text-slate-950'
+                          : 'bg-[#172836] hover:bg-[#1f3446] text-slate-200'
+                      }`}
                     >
-                      {editandoPromoId ? 'Guardar Cambios' : 'Publicar Promoción'}
+                      Cancelar
                     </button>
-                    {editandoPromoId && (
-                      <button
-                        type="button"
-                        onClick={cancelarEdicionPromo}
-                        className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-                          temaClaro
-                            ? 'bg-slate-200 hover:bg-slate-300 text-slate-950'
-                            : 'bg-[#172836] hover:bg-[#1f3446] text-slate-200'
-                        }`}
-                      >
-                        Cancelar
-                      </button>
-                    )}
-                  </div>
+                  )}
                 </div>
               </form>
 
-              {promociones.length === 0 ? (
+              {panelBloqueadoSinConexion ? (
+                <div className={`p-5 rounded-xl text-center border border-dashed ${temaClaro ? 'bg-[#faf8f4] border-slate-300' : 'bg-[#070e14] border-white/15'}`}>
+                  <p className={`text-xs font-bold ${tSuave}`}>{MENSAJE_SIN_CONEXION_PANEL}</p>
+                </div>
+              ) : promociones.length === 0 ? (
                 <div className={`p-5 rounded-xl text-center border border-dashed ${temaClaro ? 'bg-[#faf8f4] border-slate-300' : 'bg-[#070e14] border-white/15'}`}>
                   <p className={`text-xs font-medium ${tSuave}`}>Aún no has agregado promociones para este negocio.</p>
                 </div>
@@ -1857,8 +2042,9 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                       <div className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t ${temaClaro ? 'border-slate-200' : 'border-white/10'}`}>
                         <button
                           type="button"
+                          disabled={panelBloqueadoSinConexion}
                           onClick={() => alternarEstadoPromo(promo.id)}
-                          className={`px-3 py-1 rounded-lg text-[10px] font-black transition cursor-pointer border ${
+                          className={`px-3 py-1 rounded-lg text-[10px] font-black transition cursor-pointer border disabled:opacity-50 disabled:cursor-not-allowed ${
                             promo.disponible
                               ? temaClaro
                                 ? 'bg-amber-100 hover:bg-amber-200 text-amber-950 border-amber-400'
@@ -1874,16 +2060,18 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                         <div className="flex gap-1.5">
                           <button
                             type="button"
+                            disabled={panelBloqueadoSinConexion}
                             onClick={() => iniciarEdicionPromo(promo)}
-                            className="icon-3d-pod p-1.5 rounded-lg hover:brightness-110 transition text-xs cursor-pointer"
+                            className="icon-3d-pod p-1.5 rounded-lg hover:brightness-110 transition text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="Editar promoción"
                           >
                             ✏️
                           </button>
                           <button
                             type="button"
+                            disabled={panelBloqueadoSinConexion}
                             onClick={() => eliminarPromocion(promo.id)}
-                            className="icon-3d-pod p-1.5 rounded-lg hover:border-red-400/60 transition text-xs cursor-pointer"
+                            className="icon-3d-pod p-1.5 rounded-lg hover:border-red-400/60 transition text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="Eliminar promoción"
                           >
                             🗑️
@@ -1904,8 +2092,10 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                   <p className={`text-xs font-black ${tSubAcento}`}>
                     🏷️ Modalidad de Servicio del Negocio
                   </p>
-                  <p className={`text-[11px] ${tSecundario}`}>
-                    {esSoloLocal
+                  <p className={`text-[11px] ${panelBloqueadoSinConexion ? (temaClaro ? 'text-rose-700 font-bold' : 'text-rose-300 font-bold') : tSecundario}`}>
+                    {panelBloqueadoSinConexion
+                      ? MENSAJE_SIN_CONEXION_PANEL
+                      : esSoloLocal
                       ? 'Modo solo local activo: enfocado en tu cuenta de transferencias, promociones y menú.'
                       : permiteRecoger
                       ? 'Modo domicilio y pasar a recoger activo: ideal para negocios que inician.'
@@ -1916,6 +2106,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                 <div className="w-full sm:w-64">
                   <SelectorDesplegable
                     valor={modalidadUpper}
+                    disabled={panelBloqueadoSinConexion}
                     onChange={handleCambiarModalidad}
                     temaClaro={temaClaro}
                     tInput={tInput}
@@ -1959,8 +2150,9 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
+                          disabled={panelBloqueadoSinConexion}
                           onClick={() => inputLogoRef.current?.click()}
-                          className={`border border-amber-400/35 font-bold px-3 py-1.5 rounded-lg text-[11px] transition cursor-pointer ${
+                          className={`border border-amber-400/35 font-bold px-3 py-1.5 rounded-lg text-[11px] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                             temaClaro
                               ? 'bg-amber-100 hover:bg-amber-200 text-amber-950'
                               : 'bg-[#172836] hover:bg-[#1f3446] text-amber-200'
@@ -1968,7 +2160,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                         >
                           🖼️ Elegir logo de galería
                         </button>
-                        {configRestaurante.logoUrl && !procesandoLogo && (
+                        {configRestaurante.logoUrl && !procesandoLogo && !panelBloqueadoSinConexion && (
                           <button
                             type="button"
                             onClick={() => setConfigRestaurante((prev) => ({ ...prev, logoUrl: '' }))}
@@ -2004,8 +2196,9 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
+                          disabled={panelBloqueadoSinConexion}
                           onClick={() => inputPortadaRef.current?.click()}
-                          className={`border border-amber-400/35 font-bold px-3 py-1.5 rounded-lg text-[11px] transition cursor-pointer ${
+                          className={`border border-amber-400/35 font-bold px-3 py-1.5 rounded-lg text-[11px] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                             temaClaro
                               ? 'bg-amber-100 hover:bg-amber-200 text-amber-950'
                               : 'bg-[#172836] hover:bg-[#1f3446] text-amber-200'
@@ -2013,7 +2206,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                         >
                           🖼️ Elegir portada de galería
                         </button>
-                        {configRestaurante.portadaUrl && !procesandoPortada && (
+                        {configRestaurante.portadaUrl && !procesandoPortada && !panelBloqueadoSinConexion && (
                           <button
                             type="button"
                             onClick={() => {
@@ -2039,6 +2232,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                       </label>
                       <input
                         type="text"
+                        disabled={panelBloqueadoSinConexion}
                         value={configRestaurante.horarioAtencion}
                         onChange={(e) =>
                           setConfigRestaurante((prev) => ({ ...prev, horarioAtencion: e.target.value }))
@@ -2055,6 +2249,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                       </label>
                       <input
                         type="text"
+                        disabled={panelBloqueadoSinConexion}
                         value={configRestaurante.tiempoPreparacion}
                         onChange={(e) =>
                           setConfigRestaurante((prev) => ({ ...prev, tiempoPreparacion: e.target.value }))
@@ -2067,9 +2262,10 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                   </div>
 
                   <div className={`p-4 rounded-xl border space-y-3 ${tCajaSub}`}>
-                    <label className={`inline-flex items-center gap-2 text-xs font-bold cursor-pointer ${tPrincipal}`}>
+                    <label className={`inline-flex items-center gap-2 text-xs font-bold ${panelBloqueadoSinConexion ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'} ${tPrincipal}`}>
                       <input
                         type="checkbox"
+                        disabled={panelBloqueadoSinConexion}
                         checked={Boolean(configRestaurante.envioGratis)}
                         onChange={(e) =>
                           setConfigRestaurante((prev) => ({
@@ -2078,7 +2274,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                             costoEnvio: e.target.checked ? '0' : prev.costoEnvio
                           }))
                         }
-                        className="rounded accent-emerald-500 w-4 h-4 cursor-pointer"
+                        className="rounded accent-emerald-500 w-4 h-4 cursor-pointer disabled:cursor-not-allowed"
                       />
                       <span>Envío gratis</span>
                     </label>
@@ -2092,6 +2288,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                           type="number"
                           step="0.50"
                           min="0"
+                          disabled={panelBloqueadoSinConexion}
                           value={configRestaurante.costoEnvio}
                           onChange={(e) =>
                             setConfigRestaurante((prev) => ({ ...prev, costoEnvio: e.target.value }))
@@ -2106,8 +2303,8 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
 
                   <button
                     type="submit"
-                    disabled={guardandoConfig || procesandoLogo || procesandoPortada}
-                    className="neon-btn-orange text-white font-black px-5 py-2.5 rounded-xl text-xs transition cursor-pointer disabled:opacity-50"
+                    disabled={guardandoConfig || procesandoLogo || procesandoPortada || panelBloqueadoSinConexion}
+                    className="neon-btn-orange text-white font-black px-5 py-2.5 rounded-xl text-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {guardandoConfig ? 'Guardando...' : 'Guardar Perfil del Restaurante'}
                   </button>
@@ -2134,11 +2331,12 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                       <label className="block text-[11px] font-extrabold text-slate-700 mb-1">Banco</label>
                       <input
                         type="text"
+                        disabled={panelBloqueadoSinConexion}
                         value={datosBanco.banco}
                         onChange={(e) => setDatosBanco({ ...datosBanco, banco: e.target.value })}
                         placeholder="Ej. BBVA / Banco Azteca"
                         required
-                        className="w-full px-3.5 py-2 bg-[#ebf7f3] border border-emerald-800/15 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 font-bold"
+                        className="w-full px-3.5 py-2 bg-[#ebf7f3] border border-emerald-800/15 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 font-bold disabled:opacity-50 disabled:cursor-not-allowed"
                       />
                     </div>
 
@@ -2146,11 +2344,12 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                       <label className="block text-[11px] font-extrabold text-slate-700 mb-1">Número de Tarjeta / CLABE</label>
                       <input
                         type="text"
+                        disabled={panelBloqueadoSinConexion}
                         value={datosBanco.numeroCuenta}
                         onChange={(e) => setDatosBanco({ ...datosBanco, numeroCuenta: e.target.value })}
                         placeholder="Ej. 2343 4567 8765 1234"
                         required
-                        className="w-full px-3.5 py-2 bg-[#ebf7f3] border border-emerald-800/15 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 font-bold"
+                        className="w-full px-3.5 py-2 bg-[#ebf7f3] border border-emerald-800/15 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 font-bold disabled:opacity-50 disabled:cursor-not-allowed"
                       />
                     </div>
 
@@ -2158,11 +2357,12 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                       <label className="block text-[11px] font-extrabold text-slate-700 mb-1">Nombre del Titular</label>
                       <input
                         type="text"
+                        disabled={panelBloqueadoSinConexion}
                         value={datosBanco.titular}
                         onChange={(e) => setDatosBanco({ ...datosBanco, titular: e.target.value })}
                         placeholder="Ej. Marcos Antonio Lopez Garcia"
                         required
-                        className="w-full px-3.5 py-2 bg-[#ebf7f3] border border-emerald-800/15 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 font-bold"
+                        className="w-full px-3.5 py-2 bg-[#ebf7f3] border border-emerald-800/15 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 font-bold disabled:opacity-50 disabled:cursor-not-allowed"
                       />
                     </div>
                   </div>
@@ -2170,8 +2370,8 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                   <div className="pt-0.5">
                     <button
                       type="submit"
-                      disabled={guardandoBanco}
-                      className="neon-btn-violet text-white font-extrabold px-4 py-2 rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-70"
+                      disabled={guardandoBanco || panelBloqueadoSinConexion}
+                      className="neon-btn-violet text-white font-extrabold px-4 py-2 rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <span>
                         {guardandoBanco
@@ -2180,7 +2380,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                           ? '¡Guardar Datos Bancarios!'
                           : 'Guardar Datos Bancarios'}
                       </span>
-                      <span>{guardandoBanco ? '' : bancoGuardadoFeedback ? '💾' : '💾'}</span>
+                      <span>💾</span>
                     </button>
                   </div>
                 </form>
@@ -2191,7 +2391,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
         </section>
       </div>
 
-      {confirmarCerrarCaja && (
+      {confirmarCerrarCaja && !panelBloqueadoSinConexion && (
         <div
           onClick={() => setConfirmarCerrarCaja(false)}
           className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 z-50"
@@ -2225,7 +2425,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
               </button>
               <button
                 type="button"
-                disabled={cambiandoCaja}
+                disabled={cambiandoCaja || panelBloqueadoSinConexion}
                 onClick={() => ejecutarCambioCaja(false)}
                 className="flex-1 bg-red-600 hover:bg-red-700 text-white font-black py-2.5 rounded-xl text-xs transition cursor-pointer disabled:opacity-50"
               >
@@ -2236,7 +2436,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
         </div>
       )}
 
-      {confirmarEliminarPlatillo && (
+      {confirmarEliminarPlatillo && !panelBloqueadoSinConexion && (
         <div
           onClick={() => setConfirmarEliminarPlatillo(null)}
           className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 z-50"
@@ -2268,8 +2468,9 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
               </button>
               <button
                 type="button"
+                disabled={panelBloqueadoSinConexion}
                 onClick={confirmarEliminarProducto}
-                className="flex-1 bg-red-600 hover:bg-red-700 text-white font-black py-2.5 rounded-xl text-xs transition cursor-pointer"
+                className="flex-1 bg-red-600 hover:bg-red-700 text-white font-black py-2.5 rounded-xl text-xs transition cursor-pointer disabled:opacity-50"
               >
                 Sí, Eliminar
               </button>

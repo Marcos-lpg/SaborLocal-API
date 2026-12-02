@@ -12,6 +12,18 @@ export const marcarPrimeraVezPendiente = (identificador) => {
   }
 };
 
+const validarContrasenaSegura = (clave) => {
+  const texto = String(clave || '');
+  if (texto.length < 6) {
+    return 'La contraseña debe tener al menos 6 caracteres.';
+  }
+  const tieneMayusculaOCaracterNoNumerico = /[A-Z]|[^0-9]/.test(texto);
+  if (!tieneMayusculaOCaracterNoNumerico) {
+    return 'La contraseña debe llevar una mayúscula o algún carácter.';
+  }
+  return null;
+};
+
 function RegistroCliente({ onRegistroExitoso, onVolver }) {
   const [formData, setFormData] = useState({
     nombreCompleto: '',
@@ -58,6 +70,12 @@ function RegistroCliente({ onRegistroExitoso, onVolver }) {
 
     if (formData.telefono.length !== 10) {
       setError('El teléfono móvil debe tener exactamente 10 dígitos numéricos.');
+      return;
+    }
+
+    const errorContrasena = validarContrasenaSegura(formData.contrasena);
+    if (errorContrasena) {
+      setError(errorContrasena);
       return;
     }
 
@@ -200,9 +218,12 @@ function RegistroCliente({ onRegistroExitoso, onVolver }) {
             onChange={handleChange}
             autoComplete="new-password"
             required
-            placeholder="••••••••"
+            placeholder="Mín. 6 caracteres, con mayúscula o algún carácter"
             className="w-full px-4 py-3 bg-[#070e14] border border-white/15 rounded-2xl text-xs text-white focus:outline-none focus:ring-2 focus:ring-amber-400 transition font-medium"
           />
+          <p className="text-[10px] text-slate-400 mt-1">
+            Mínimo 6 caracteres y debe llevar una mayúscula o algún carácter.
+          </p>
         </div>
 
         <button

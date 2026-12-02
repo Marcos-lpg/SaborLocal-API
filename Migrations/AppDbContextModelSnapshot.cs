@@ -84,6 +84,9 @@ namespace SaborLocal.API.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("PortadaUrl")
+                        .HasColumnType("text");
+
                     b.Property<string>("Telefono")
                         .IsRequired()
                         .HasColumnType("text");

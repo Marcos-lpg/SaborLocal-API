@@ -11,6 +11,8 @@ function VerificacionCodigo({ correo, tipoRegistro, onVerificado, onCancelar }) 
   const [codigoVisible, setCodigoVisible] = useState(null); // Solo en modo desarrollo
   const inputsRef = useRef([]);
 
+  const esRecuperacion = String(tipoRegistro || '').toLowerCase().includes('recuperar');
+
   // Enviar el código automáticamente al cargar la pantalla
   useEffect(() => {
     solicitarCodigo();
@@ -28,7 +30,7 @@ function VerificacionCodigo({ correo, tipoRegistro, onVerificado, onCancelar }) 
         setCodigoVisible(res.data.codigoDebug); // Mostrar en pantalla si es modo dev
       }
       setMensaje(`✉️ Código enviado con éxito. Revisa tu correo (${correo}).`);
-    } catch (err) {
+    } catch {
       // Respaldo interno silencioso (sin mostrar la consola en pantalla)
       const codigoSimulado = Math.floor(100000 + Math.random() * 900000).toString();
       setCodigoEsperado(codigoSimulado);
@@ -83,7 +85,7 @@ function VerificacionCodigo({ correo, tipoRegistro, onVerificado, onCancelar }) 
     try {
       await api.post('/auth/verificar-codigo', { correo, codigo: codigoIngresado });
       onVerificado();
-    } catch (err) {
+    } catch {
       if (codigoEsperado && codigoIngresado === codigoEsperado) {
         onVerificado();
       } else {
@@ -102,7 +104,9 @@ function VerificacionCodigo({ correo, tipoRegistro, onVerificado, onCancelar }) 
         </div>
         <h2 className="text-2xl font-black text-white">Verifica tu Correo</h2>
         <p className="text-xs text-slate-400">
-          Para confirmar que tu cuenta de <strong className="text-purple-300">{tipoRegistro}</strong> es real, ingresa el código que enviamos a:
+          {esRecuperacion
+            ? <>Para cambiar la contraseña de tu cuenta (<strong className="text-purple-300">{tipoRegistro}</strong>), ingresa el código que enviamos a:</>
+            : <>Para confirmar que tu cuenta de <strong className="text-purple-300">{tipoRegistro}</strong> es real, ingresa el código que enviamos a:</>}
         </p>
         <p className="text-xs font-extrabold text-white bg-[#0b0f19] py-2 px-4 rounded-xl border border-slate-800 inline-block">
           {correo}
@@ -154,7 +158,11 @@ function VerificacionCodigo({ correo, tipoRegistro, onVerificado, onCancelar }) 
           disabled={cargando}
           className="w-full bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-extrabold py-3.5 rounded-2xl text-xs shadow-xl shadow-purple-600/25 transition"
         >
-          {cargando ? "Validando código..." : "Confirmar y Completar Registro ✅"}
+          {cargando
+            ? "Validando código..."
+            : esRecuperacion
+            ? "Confirmar Código y Cambiar Contraseña ✅"
+            : "Confirmar y Completar Registro ✅"}
         </button>
       </form>
 
@@ -164,7 +172,7 @@ function VerificacionCodigo({ correo, tipoRegistro, onVerificado, onCancelar }) 
           onClick={onCancelar}
           className="text-slate-400 hover:text-white underline font-medium"
         >
-          ← Corregir correo
+          {esRecuperacion ? "← Cancelar recuperación" : "← Corregir correo"}
         </button>
 
         <button

@@ -1063,7 +1063,7 @@ function ClienteVista({
       if (onCalificacionGuardada) {
         onCalificacionGuardada();
       }
-      mostrarNotificacion('¡Gracias por calificar! Se ocultará en 15 segundos.', 'exito');
+      mostrarNotificacion('¡Gracias por calificar!', 'exito');
     } catch (err) {
       console.error('Error al enviar calificación:', err);
       mostrarNotificacion('No se pudo enviar tu calificación. Intenta nuevamente.', 'error');
@@ -1616,7 +1616,7 @@ function ClienteVista({
         }`}>
           <div className="space-y-0.5">
             <p className="text-xs font-black flex items-center gap-2">
-              <span>📡</span> Modo Sin Conexión (Directorio Offline Activo)
+              <span>📡</span> Modo Sin Conexión
             </p>
             <p className={`text-[11px] leading-relaxed ${temaClaro ? 'text-amber-900' : 'text-amber-100/85'}`}>
               Estás consultando el menú y los datos guardados localmente. Los pedidos en línea se restablecerán al volver la conexión.
