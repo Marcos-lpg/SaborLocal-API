@@ -10,7 +10,7 @@ export default defineConfig({
       devOptions: {
         enabled: false
       },
-      includeAssets: ['favicon.svg', 'pwa-icon.svg'],
+      includeAssets: ['favicon.svg', 'logoo.png', 'pwa-icon.svg'],
       manifest: {
         name: 'SaborLocal - Restaurantes Locales',
         short_name: 'SaborLocal',
@@ -19,11 +19,19 @@ export default defineConfig({
         background_color: '#0b0f19',
         display: 'standalone',
         start_url: '/',
+        scope: '/',
+        lang: 'es',
         icons: [
           {
-            src: 'pwa-icon.svg',
-            sizes: '192x192 512x512',
-            type: 'image/svg+xml',
+            src: '/logoo.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any'
+          },
+          {
+            src: '/logoo.png',
+            sizes: '512x512',
+            type: 'image/png',
             purpose: 'any maskable'
           }
         ]
