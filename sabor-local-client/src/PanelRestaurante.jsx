@@ -610,6 +610,31 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     setDatosBanco(bancoLeido);
   }, [idReal, tituloNegocio, correoNegocio]);
 
+  const sincronizarBancoLocalYEvento = (bancoObj, nombreRef = tituloNegocio) => {
+    const limpio = {
+      banco: String(bancoObj?.banco ?? bancoObj?.Banco ?? '').trim(),
+      numeroCuenta: String(bancoObj?.numeroCuenta ?? bancoObj?.NumeroCuenta ?? '').trim(),
+      titular: String(bancoObj?.titular ?? bancoObj?.Titular ?? '').trim()
+    };
+
+    const claves = new Set([String(idReal), '1']);
+    if (nombreRef) claves.add(String(nombreRef).trim().toLowerCase());
+    if (nombreComercio) claves.add(String(nombreComercio).trim().toLowerCase());
+    if (correoNegocio) claves.add(String(correoNegocio).trim().toLowerCase());
+
+    claves.forEach((clave) => {
+      localStorage.setItem(`banco_${clave}`, JSON.stringify(limpio));
+    });
+
+    setDatosBanco(limpio);
+    window.dispatchEvent(
+      new CustomEvent(EVENTO_BANCO_CAMBIADO, {
+        detail: { comercioId: idReal, nombreComercio: nombreRef, banco: limpio }
+      })
+    );
+    return limpio;
+  };
+
   const guardarDatosBanco = async (e) => {
     e.preventDefault();
     if (await bloquearSiSinConexion()) return;
@@ -618,28 +643,15 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     setGuardandoBanco(true);
     setBancoGuardadoFeedback(false);
 
-    setTimeout(() => {
-      const limpio = {
-        banco: datosBanco.banco.trim(),
-        numeroCuenta: datosBanco.numeroCuenta.trim(),
-        titular: datosBanco.titular.trim()
-      };
+    const limpio = {
+      banco: datosBanco.banco.trim(),
+      numeroCuenta: datosBanco.numeroCuenta.trim(),
+      titular: datosBanco.titular.trim()
+    };
 
-      const claves = new Set([String(idReal), '1']);
-      if (tituloNegocio) claves.add(String(tituloNegocio).trim().toLowerCase());
-      if (nombreComercio) claves.add(String(nombreComercio).trim().toLowerCase());
-      if (correoNegocio) claves.add(String(correoNegocio).trim().toLowerCase());
-
-      claves.forEach((clave) => {
-        localStorage.setItem(`banco_${clave}`, JSON.stringify(limpio));
-      });
-
-      setDatosBanco(limpio);
-      window.dispatchEvent(
-        new CustomEvent(EVENTO_BANCO_CAMBIADO, {
-          detail: { comercioId: idReal, nombreComercio: tituloNegocio, banco: limpio }
-        })
-      );
+    try {
+      await api.put(`/comercios/${idReal}/banco`, limpio);
+      sincronizarBancoLocalYEvento(limpio, tituloNegocio);
 
       setGuardandoBanco(false);
       setBancoGuardadoFeedback(true);
@@ -647,7 +659,11 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       setTimeout(() => {
         setBancoGuardadoFeedback(false);
       }, 2000);
-    }, 450);
+    } catch (err) {
+      console.error("Error al guardar datos bancarios:", err);
+      setGuardandoBanco(false);
+      vaciarDatosPorDesconexion();
+    }
   };
 
   const handlePromoInputChange = (e) => {
@@ -761,6 +777,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
         const resCom = await api.get(`/comercios/${idReal}`);
         const com = resCom.data;
         if (com) {
+          const nombreResuelto = com.nombreComercio || com.NombreComercio || tituloNegocio;
           if (com.nombreComercio || com.NombreComercio) {
             setTituloNegocio(com.nombreComercio || com.NombreComercio);
           }
@@ -770,6 +787,21 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
             promedio: Number(com.calificacionPromedio || 0),
             total: Number(com.totalCalificaciones || 0)
           });
+
+          const bancoApi = com.banco ?? com.Banco;
+          const cuentaApi = com.numeroCuenta ?? com.NumeroCuenta;
+          const titularApi = com.titular ?? com.Titular;
+          if (bancoApi !== undefined || cuentaApi !== undefined || titularApi !== undefined) {
+            sincronizarBancoLocalYEvento(
+              {
+                banco: bancoApi ?? '',
+                numeroCuenta: cuentaApi ?? '',
+                titular: titularApi ?? ''
+              },
+              nombreResuelto
+            );
+          }
+
           if (!configCargadaRef.current) {
             const portadaGuardada = leerPortadaLocal({
               idReal,
