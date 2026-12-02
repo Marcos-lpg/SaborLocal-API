@@ -55,6 +55,13 @@ namespace SaborLocal.API.Models
         [Column(TypeName = "decimal(18,2)")]
         public decimal CostoEnvio { get; set; } = 0m;
 
+        // Datos bancarios para transferencias
+        public string? Banco { get; set; }
+
+        public string? NumeroCuenta { get; set; }
+
+        public string? Titular { get; set; }
+
         // Logo / foto de perfil del restaurante
         [Column(TypeName = "text")]
         public string? LogoUrl { get; set; }

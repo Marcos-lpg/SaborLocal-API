@@ -30,6 +30,9 @@ namespace SaborLocal.API.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("Banco")
+                        .HasColumnType("text");
+
                     b.Property<double>("CalificacionPromedio")
                         .HasColumnType("double precision");
 
@@ -84,6 +87,9 @@ namespace SaborLocal.API.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("NumeroCuenta")
+                        .HasColumnType("text");
+
                     b.Property<string>("PortadaUrl")
                         .HasColumnType("text");
 
@@ -97,6 +103,9 @@ namespace SaborLocal.API.Migrations
 
                     b.Property<string>("TiempoPreparacion")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Titular")
                         .HasColumnType("text");
 
                     b.Property<int>("TotalCalificaciones")

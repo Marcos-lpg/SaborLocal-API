@@ -605,6 +605,69 @@ function ClienteVista({
   const [pedidosCalificadosLocal, setPedidosCalificadosLocal] = useState({});
   const [enviandoCalificacionId, setEnviandoCalificacionId] = useState(null);
 
+  const persistirBancoLocal = useCallback((comercioObj, bancoLimpio) => {
+    try {
+      const candidatos = [
+        comercioObj?.id,
+        comercioObj?.Id,
+        comercioObj?.comercioId,
+        comercioObj?.tenantId,
+        comercioObj?.nombreComercio,
+        comercioObj?.NombreComercio,
+        comercioObj?.correoDuenio,
+        comercioObj?.CorreoDuenio,
+        comercioObj?.correo
+      ]
+        .filter((c) => c !== undefined && c !== null && String(c).trim() !== '')
+        .map((c) => String(c).trim().toLowerCase());
+
+      const serialized = JSON.stringify(bancoLimpio);
+      candidatos.forEach((clave) => {
+        localStorage.setItem(`banco_${clave}`, serialized);
+      });
+    } catch {
+      // Ignorar error de storage
+    }
+  }, []);
+
+  const refrescarBancoDesdeApi = useCallback(async () => {
+    const idTarget = comercioRef.current?.id;
+    if (!idTarget || !enLineaRef.current) return;
+
+    try {
+      const res = await api.get(`/comercios/${idTarget}`, {
+        timeout: 2500,
+        headers: { 'Cache-Control': 'no-cache' }
+      });
+      const data = res?.data;
+      if (!data || typeof data !== 'object') return;
+
+      const bancoRaw = data.banco ?? data.Banco;
+      const cuentaRaw = data.numeroCuenta ?? data.NumeroCuenta;
+      const titularRaw = data.titular ?? data.Titular;
+
+      if (bancoRaw === undefined && cuentaRaw === undefined && titularRaw === undefined) {
+        return;
+      }
+
+      const actualizado = {
+        banco: String(bancoRaw ?? '').trim(),
+        numeroCuenta: String(cuentaRaw ?? '').trim(),
+        titular: String(titularRaw ?? '').trim()
+      };
+
+      setDatosBancoRestaurante((prev) => {
+        if (JSON.stringify(prev) === JSON.stringify(actualizado)) {
+          return prev;
+        }
+        persistirBancoLocal(comercioRef.current, actualizado);
+        return actualizado;
+      });
+    } catch {
+      // Conservar datos actuales si falla la consulta
+    }
+  }, [persistirBancoLocal]);
+
   const limpiarFormularioCheckout = () => {
     setTipoEntregaPedido('DOMICILIO');
     setNombreCliente('');
@@ -634,12 +697,24 @@ function ClienteVista({
     limpiarFormularioCheckout();
     setDatosBancoRestaurante(leerBancoParaComercio(comercioRef.current));
     setModalCheckout(true);
+    refrescarBancoDesdeApi();
   };
 
   const cerrarModalCheckout = () => {
     limpiarFormularioCheckout();
     setModalCheckout(false);
   };
+
+  useEffect(() => {
+    if (!modalCheckout || metodoPago !== 'Transferencia Bancaria') return;
+
+    refrescarBancoDesdeApi();
+    const intervaloBanco = setInterval(refrescarBancoDesdeApi, 3000);
+
+    return () => {
+      clearInterval(intervaloBanco);
+    };
+  }, [modalCheckout, metodoPago, refrescarBancoDesdeApi]);
 
   useEffect(() => {
     if (comercioId && comercioCargadoRef.current !== comercioId) {
@@ -2089,7 +2164,12 @@ function ClienteVista({
                   <label className={`block text-[11px] font-bold mb-1 ${tSecundario}`}>Método de Pago</label>
                   <SelectorDesplegable
                     valor={metodoPago}
-                    onChange={setMetodoPago}
+                    onChange={(nuevoMetodo) => {
+                      setMetodoPago(nuevoMetodo);
+                      if (nuevoMetodo === 'Transferencia Bancaria') {
+                        refrescarBancoDesdeApi();
+                      }
+                    }}
                     temaClaro={temaClaro}
                     tInput={tInput}
                     opciones={[

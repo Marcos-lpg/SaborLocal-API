@@ -62,6 +62,9 @@ namespace SaborLocal.API.Controllers
                     Direccion = dto.Direccion,
                     Telefono = dto.TelefonoComercio,
                     MetodosPago = string.IsNullOrEmpty(dto.MetodosPago) ? "Efectivo, Transferencia" : dto.MetodosPago,
+                    NombreDuenio = dto.NombreDuenio,
+                    CorreoDuenio = dto.CorreoDuenio,
+                    Contrasena = dto.Contrasena,
                     Estado = "PENDIENTE",
                     FechaCreacion = DateTime.UtcNow
                 };
@@ -182,6 +185,34 @@ namespace SaborLocal.API.Controllers
             });
         }
 
+        // PUT: api/comercios/5/banco (Actualiza los datos bancarios para transferencias)
+        [HttpPut("{id}/banco")]
+        public async Task<IActionResult> ActualizarBancoComercio(int id, [FromBody] BancoDto dto)
+        {
+            var comercio = await _context.Comercios.FindAsync(id);
+            if (comercio == null)
+            {
+                return NotFound("Comercio no encontrado.");
+            }
+
+            comercio.Banco = string.IsNullOrWhiteSpace(dto.Banco) ? null : dto.Banco.Trim();
+            comercio.NumeroCuenta = string.IsNullOrWhiteSpace(dto.NumeroCuenta) ? null : dto.NumeroCuenta.Trim();
+            comercio.Titular = string.IsNullOrWhiteSpace(dto.Titular) ? null : dto.Titular.Trim();
+
+            await _context.SaveChangesAsync();
+
+            return Ok(new
+            {
+                mensaje = "Datos bancarios actualizados correctamente.",
+                banco = new
+                {
+                    banco = comercio.Banco ?? string.Empty,
+                    numeroCuenta = comercio.NumeroCuenta ?? string.Empty,
+                    titular = comercio.Titular ?? string.Empty
+                }
+            });
+        }
+
         // DELETE: api/comercios/5 (Elimina comercio y sus usuarios asociados)
         [HttpDelete("{id}")]
         public async Task<IActionResult> EliminarComercio(int id)
@@ -233,5 +264,12 @@ namespace SaborLocal.API.Controllers
         public decimal CostoEnvio { get; set; } = 0m;
         public string? LogoUrl { get; set; }
         public string? PortadaUrl { get; set; }
+    }
+
+    public class BancoDto
+    {
+        public string? Banco { get; set; }
+        public string? NumeroCuenta { get; set; }
+        public string? Titular { get; set; }
     }
 }
