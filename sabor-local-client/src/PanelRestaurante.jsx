@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import api from './ApiClient';
 import {
   MODALIDADES_SERVICIO,
@@ -253,6 +253,9 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   const idReal = (comercioId && typeof comercioId === 'number' && comercioId < 1000000) ? comercioId : 1;
 
   const [tituloNegocio, setTituloNegocio] = useState(nombreComercio || "Mi Negocio");
+  const tituloNegocioRef = useRef(tituloNegocio);
+  tituloNegocioRef.current = tituloNegocio;
+
   const [modalidadServicio, setModalidadServicio] = useState(() =>
     leerModalidadLocal({ id: idReal, nombreComercio, correoDuenio: correoNegocio })
   );
@@ -287,7 +290,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   });
 
   const [nuevaAlertaPedido, setNuevaAlertaPedido] = useState(false);
-  const [ultimoConteoPedidos, setUltimoConteoPedidos] = useState(0);
+  const ultimoConteoPedidosRef = useRef(0);
 
   const [editandoId, setEditandoId] = useState(null);
   const [formData, setFormData] = useState({
@@ -305,6 +308,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   const [bancoGuardadoFeedback, setBancoGuardadoFeedback] = useState(false);
   const editandoBancoRef = useRef(false);
   const bancoInicializadoRef = useRef(false);
+  const editandoModalidadRef = useRef(false);
 
   const [estaAbierto, setEstaAbierto] = useState(true);
   const [ultimoCierreCaja, setUltimoCierreCaja] = useState(null);
@@ -356,28 +360,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     };
   }, []);
 
-  const verificarConexionActiva = async () => {
-    if (!navigator.onLine) {
-      return false;
-    }
-    const baseUrlApi = (api?.defaults?.baseURL || 'http://localhost:5037/api').replace(/\/+$/, '');
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 1100);
-    try {
-      const res = await fetch(`${baseUrlApi}/comercios`, {
-        method: 'GET',
-        cache: 'no-store',
-        signal: controller.signal
-      });
-      clearTimeout(timeoutId);
-      return res.ok;
-    } catch {
-      clearTimeout(timeoutId);
-      return false;
-    }
-  };
-
-  const vaciarDatosPorDesconexion = () => {
+  const vaciarDatosPorDesconexion = useCallback(() => {
     estadoSinConexionRef.current = true;
     setSinConexion(true);
     setError(MENSAJE_SIN_CONEXION_PANEL);
@@ -387,11 +370,11 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     setProductos([]);
     setComprobanteAbierto(null);
     setNuevaAlertaPedido(false);
-    setUltimoConteoPedidos(0);
+    ultimoConteoPedidosRef.current = 0;
     setConfirmarCerrarCaja(false);
     setConfirmarEliminarPlatillo(null);
     setLoading(false);
-  };
+  }, []);
 
   const bloquearSiSinConexion = async () => {
     if (sinConexion || !navigator.onLine) {
@@ -399,16 +382,10 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       mostrarMensaje(MENSAJE_BLOQUEO_SIN_CONEXION, 3500);
       return true;
     }
-    const conectado = await verificarConexionActiva();
-    if (!conectado) {
-      vaciarDatosPorDesconexion();
-      mostrarMensaje(MENSAJE_BLOQUEO_SIN_CONEXION, 3500);
-      return true;
-    }
     return false;
   };
 
-  const persistirPortadaLocal = (urlPortada, nombreActual = tituloNegocio) => {
+  const persistirPortadaLocal = (urlPortada, nombreActual = tituloNegocioRef.current) => {
     try {
       const claves = new Set([String(idReal)]);
       if (nombreActual) claves.add(String(nombreActual).trim().toLowerCase());
@@ -487,7 +464,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     });
   };
 
-  const persistirPromociones = (listaActualizada, nombreActual = tituloNegocio) => {
+  const persistirPromociones = (listaActualizada, nombreActual = tituloNegocioRef.current) => {
     try {
       const claves = new Set([String(idReal)]);
       if (nombreActual) claves.add(String(nombreActual).trim().toLowerCase());
@@ -513,93 +490,34 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     setPromociones(cargadas);
   }, [idReal]);
 
-  useEffect(() => {
-    const buscarComercioEnLista = (lista) => {
-      if (!Array.isArray(lista)) return null;
-      const correoBuscado = String(correoNegocio || '').toLowerCase().trim();
-      return (
-        lista.find(
-          c =>
-            Number(c?.id ?? c?.Id ?? c?.comercioId ?? c?.ComercioId) === Number(idReal) ||
-            (correoBuscado &&
-              String(c?.correoDuenio || c?.CorreoDuenio || c?.correo || c?.Correo || '').toLowerCase().trim() ===
-                correoBuscado)
-        ) || null
-      );
-    };
-
-    const resolverNombreRealNegocio = async () => {
-      try {
-        const cacheApi = JSON.parse(localStorage.getItem('cache_comercios_api') || '[]');
-        const dirOffline = JSON.parse(localStorage.getItem('directorio_offline') || '[]');
-        const locales = JSON.parse(localStorage.getItem('comercios_registrados') || '[]');
-        const matchLocal =
-          buscarComercioEnLista(cacheApi) ||
-          buscarComercioEnLista(dirOffline) ||
-          buscarComercioEnLista(locales);
-
-        const nombreLocal = matchLocal?.nombreComercio || matchLocal?.NombreComercio || '';
-        if (nombreLocal) {
-          setTituloNegocio(nombreLocal);
-        }
-
-        const modalidadGuardada = leerModalidadLocal({
-          ...(matchLocal || {}),
-          id: idReal,
-          nombreComercio: nombreLocal || nombreComercio,
-          correoDuenio: correoNegocio
-        });
-        setModalidadServicio(modalidadGuardada);
-
-        const resComercio = await api.get(`/comercios/${idReal}`, { timeout: 2500 });
-        const dataComercio = resComercio?.data;
-        const nombreApi = dataComercio?.nombreComercio || dataComercio?.NombreComercio;
-        if (nombreApi) {
-          setTituloNegocio(nombreApi);
-        }
-        const modalidadApi = dataComercio?.modalidadServicio || dataComercio?.ModalidadServicio;
-        if (modalidadApi) {
-          setModalidadServicio(modalidadApi);
-          guardarModalidadLocal(idReal, modalidadApi);
-          if (nombreApi) guardarModalidadLocal(nombreApi, modalidadApi);
-        }
-        return;
-      } catch {
-        // Si falla el endpoint directo, busca en la lista completa /comercios
-      }
-
-      try {
-        const resLista = await api.get('/comercios', { timeout: 2500 });
-        const matchLista = buscarComercioEnLista(resLista?.data);
-        const nombreDesdeLista = matchLista?.nombreComercio || matchLista?.NombreComercio;
-        if (nombreDesdeLista) {
-          setTituloNegocio(nombreDesdeLista);
-        }
-        const modalidadLista = matchLista?.modalidadServicio || matchLista?.ModalidadServicio;
-        if (modalidadLista) {
-          setModalidadServicio(modalidadLista);
-          guardarModalidadLocal(idReal, modalidadLista);
-        }
-      } catch {
-        // Conserva el nombre local o el recibido por props
-      }
-    };
-
-    resolverNombreRealNegocio();
-  }, [idReal, correoNegocio, nombreComercio]);
-
   const handleCambiarModalidad = async (nuevaModalidad) => {
     if (await bloquearSiSinConexion()) return;
 
+    editandoModalidadRef.current = true;
     setModalidadServicio(nuevaModalidad);
     guardarModalidadLocal(idReal, nuevaModalidad);
-    if (tituloNegocio) guardarModalidadLocal(tituloNegocio, nuevaModalidad);
+    if (tituloNegocioRef.current) guardarModalidadLocal(tituloNegocioRef.current, nuevaModalidad);
+    if (nombreComercio) guardarModalidadLocal(nombreComercio, nuevaModalidad);
     if (correoNegocio) guardarModalidadLocal(correoNegocio, nuevaModalidad);
 
     try {
-      await api.put(`/comercios/${idReal}/modalidad`, { modalidadServicio: nuevaModalidad });
+      await api.put(`/comercios/${idReal}/modalidad`, {
+        modalidadServicio: nuevaModalidad,
+        ModalidadServicio: nuevaModalidad
+      });
     } catch {
-      // Queda guardado localmente si el endpoint aún no existe
+      try {
+        await api.put(`/comercios/${idReal}`, {
+          modalidadServicio: nuevaModalidad,
+          ModalidadServicio: nuevaModalidad
+        });
+      } catch {
+        // Queda guardado localmente y sincronizado por evento
+      }
+    } finally {
+      setTimeout(() => {
+        editandoModalidadRef.current = false;
+      }, 1500);
     }
 
     mostrarMensaje(`Modalidad actualizada: ${obtenerEtiquetaModalidad(nuevaModalidad)}.`, 3500);
@@ -607,20 +525,21 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
 
   useEffect(() => {
     bancoInicializadoRef.current = false;
+    configCargadaRef.current = false;
   }, [idReal, correoNegocio]);
 
   useEffect(() => {
     if (editandoBancoRef.current || bancoInicializadoRef.current) return;
     const bancoLeido = leerBancoComercio({
       idReal,
-      nombreComercio: tituloNegocio || nombreComercio,
+      nombreComercio: tituloNegocioRef.current || nombreComercio,
       correoNegocio
     });
     setDatosBanco(bancoLeido);
     bancoInicializadoRef.current = true;
-  }, [idReal, tituloNegocio, nombreComercio, correoNegocio]);
+  }, [idReal, nombreComercio, correoNegocio]);
 
-  const sincronizarBancoLocalYEvento = (bancoObj, nombreRef = tituloNegocio, actualizarEstado = true) => {
+  const sincronizarBancoLocalYEvento = useCallback((bancoObj, nombreRef = tituloNegocioRef.current, actualizarEstado = true) => {
     const limpio = {
       banco: String(bancoObj?.banco ?? bancoObj?.Banco ?? '').trim(),
       numeroCuenta: String(bancoObj?.numeroCuenta ?? bancoObj?.NumeroCuenta ?? '').trim(),
@@ -645,7 +564,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       })
     );
     return limpio;
-  };
+  }, [idReal, nombreComercio, correoNegocio]);
 
   const guardarDatosBanco = async (e) => {
     e.preventDefault();
@@ -664,7 +583,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
 
     try {
       await api.put(`/comercios/${idReal}/banco`, limpio);
-      sincronizarBancoLocalYEvento(limpio, tituloNegocio, true);
+      sincronizarBancoLocalYEvento(limpio, tituloNegocioRef.current, true);
       bancoInicializadoRef.current = true;
 
       setGuardandoBanco(false);
@@ -772,101 +691,98 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     mostrarMensaje("🗑️ Promoción eliminada.", 3500);
   };
 
-  const comprobarEnlaceRedYBackend = async () => {
-    return verificarConexionActiva();
-  };
-
-  const cargarDatosRestaurante = async () => {
+  const cargarDatosRestaurante = useCallback(async () => {
     if (cargandoRef.current) return;
+    if (!navigator.onLine) {
+      vaciarDatosPorDesconexion();
+      return;
+    }
+
     cargandoRef.current = true;
 
     try {
-      const enlaceActivo = await comprobarEnlaceRedYBackend();
-      if (!enlaceActivo) {
-        vaciarDatosPorDesconexion();
-        return;
-      }
+      const resCom = await api.get(`/comercios/${idReal}`, { timeout: 4500 });
+      const com = resCom?.data;
+      let nombreResuelto = tituloNegocioRef.current;
 
-      try {
-        const resCom = await api.get(`/comercios/${idReal}`);
-        const com = resCom.data;
-        if (com) {
-          const nombreResuelto = com.nombreComercio || com.NombreComercio || tituloNegocio;
-          if (com.nombreComercio || com.NombreComercio) {
-            setTituloNegocio(com.nombreComercio || com.NombreComercio);
-          }
-          setEstaAbierto(com.estaAbierto !== false);
-          setUltimoCierreCaja(com.ultimoCierreCaja || null);
-          setCalificacionStats({
-            promedio: Number(com.calificacionPromedio || 0),
-            total: Number(com.totalCalificaciones || 0)
+      if (com) {
+        nombreResuelto = com.nombreComercio || com.NombreComercio || nombreResuelto;
+        if (com.nombreComercio || com.NombreComercio) {
+          setTituloNegocio(nombreResuelto);
+        }
+        const modalidadApi = com.modalidadServicio || com.ModalidadServicio;
+        if (modalidadApi && !editandoModalidadRef.current) {
+          setModalidadServicio(modalidadApi);
+          guardarModalidadLocal(idReal, modalidadApi);
+          if (nombreResuelto) guardarModalidadLocal(nombreResuelto, modalidadApi);
+        }
+        setEstaAbierto(com.estaAbierto !== false);
+        setUltimoCierreCaja(com.ultimoCierreCaja || null);
+        setCalificacionStats({
+          promedio: Number(com.calificacionPromedio || 0),
+          total: Number(com.totalCalificaciones || 0)
+        });
+
+        const bancoApi = com.banco ?? com.Banco;
+        const cuentaApi = com.numeroCuenta ?? com.NumeroCuenta;
+        const titularApi = com.titular ?? com.Titular;
+        if (
+          !editandoBancoRef.current &&
+          !bancoInicializadoRef.current &&
+          (bancoApi !== undefined || cuentaApi !== undefined || titularApi !== undefined)
+        ) {
+          sincronizarBancoLocalYEvento(
+            {
+              banco: bancoApi ?? '',
+              numeroCuenta: cuentaApi ?? '',
+              titular: titularApi ?? ''
+            },
+            nombreResuelto,
+            true
+          );
+          bancoInicializadoRef.current = true;
+        }
+
+        if (!configCargadaRef.current) {
+          const portadaGuardada = leerPortadaLocal({
+            idReal,
+            nombreComercio: com.nombreComercio || nombreComercio,
+            correoNegocio
           });
-
-          const bancoApi = com.banco ?? com.Banco;
-          const cuentaApi = com.numeroCuenta ?? com.NumeroCuenta;
-          const titularApi = com.titular ?? com.Titular;
-          if (
-            !editandoBancoRef.current &&
-            !bancoInicializadoRef.current &&
-            (bancoApi !== undefined || cuentaApi !== undefined || titularApi !== undefined)
-          ) {
-            sincronizarBancoLocalYEvento(
-              {
-                banco: bancoApi ?? '',
-                numeroCuenta: cuentaApi ?? '',
-                titular: titularApi ?? ''
-              },
-              nombreResuelto,
-              true
-            );
-            bancoInicializadoRef.current = true;
-          }
-
-          if (!configCargadaRef.current) {
-            const portadaGuardada = leerPortadaLocal({
-              idReal,
-              nombreComercio: com.nombreComercio || nombreComercio,
-              correoNegocio
-            });
-            setConfigRestaurante({
-              horarioAtencion: com.horarioAtencion || 'Lun - Dom: 9:00 AM - 10:00 PM',
-              tiempoPreparacion: com.tiempoPreparacion || '25-40 min',
-              envioGratis: com.envioGratis !== false,
-              costoEnvio: String(com.costoEnvio ?? 0),
-              logoUrl: com.logoUrl || '',
-              portadaUrl: com.portadaUrl || com.PortadaUrl || portadaGuardada || ''
-            });
-            configCargadaRef.current = true;
-          }
+          setConfigRestaurante({
+            horarioAtencion: com.horarioAtencion || 'Lun - Dom: 9:00 AM - 10:00 PM',
+            tiempoPreparacion: com.tiempoPreparacion || '25-40 min',
+            envioGratis: com.envioGratis !== false,
+            costoEnvio: String(com.costoEnvio ?? 0),
+            logoUrl: com.logoUrl || '',
+            portadaUrl: com.portadaUrl || com.PortadaUrl || portadaGuardada || ''
+          });
+          configCargadaRef.current = true;
         }
-      } catch {
-        // Si falla la carga puntual del comercio, continuamos con productos y pedidos
       }
 
-      let listaProductos = [];
-      try {
-        const resProd = await api.get(`/productos/comercio/${idReal}`);
-        listaProductos = Array.isArray(resProd.data) ? resProd.data : [];
-        if (listaProductos.length === 0) {
-          const resGen = await api.get('/productos');
-          listaProductos = Array.isArray(resGen.data) ? resGen.data : [];
-        }
-      } catch {
-        const resGen = await api.get('/productos');
-        listaProductos = Array.isArray(resGen.data) ? resGen.data : [];
-      }
+      const [resProd, resPedidos] = await Promise.all([
+        api.get(`/productos/comercio/${idReal}`, { timeout: 4500 }),
+        api.get(`/pedidos/comercio/${idReal}`, { timeout: 4500 })
+      ]);
 
-      const resPedidos = await api.get(`/pedidos/comercio/${idReal}`);
-      const listaPedidos = (Array.isArray(resPedidos.data) ? resPedidos.data : []).filter(
-        p => p.tenantId === idReal || !p.tenantId
+      const listaProductos = Array.isArray(resProd?.data)
+        ? resProd.data.filter((p) => Number(p?.tenantId ?? idReal) === Number(idReal))
+        : [];
+
+      const listaPedidos = (Array.isArray(resPedidos?.data) ? resPedidos.data : []).filter(
+        (p) => Number(p?.tenantId ?? idReal) === Number(idReal)
       );
 
-      const recibidosActuales = listaPedidos.filter(p => p.estado === 'RECIBIDO' || p.estado === 'PENDIENTE').length;
-      if (ultimoConteoPedidos > 0 && recibidosActuales > ultimoConteoPedidos) {
+      const recibidosActuales = listaPedidos.filter(
+        (p) => p.estado === 'RECIBIDO' || p.estado === 'PENDIENTE'
+      ).length;
+      if (ultimoConteoPedidosRef.current > 0 && recibidosActuales > ultimoConteoPedidosRef.current) {
         setNuevaAlertaPedido(true);
         setTimeout(() => setNuevaAlertaPedido(false), 7000);
       }
-      setUltimoConteoPedidos(recibidosActuales);
+      ultimoConteoPedidosRef.current = recibidosActuales;
+
       setProductos(listaProductos);
       setPedidos(listaPedidos);
 
@@ -880,7 +796,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       cargandoRef.current = false;
       setLoading(false);
     }
-  };
+  }, [idReal, nombreComercio, correoNegocio, sincronizarBancoLocalYEvento, vaciarDatosPorDesconexion]);
 
   useEffect(() => {
     if (!navigator.onLine) {
@@ -898,13 +814,13 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     window.addEventListener('online', manejarReconexionRed);
 
     cargarDatosRestaurante();
-    const intervalo = setInterval(cargarDatosRestaurante, 1000);
+    const intervalo = setInterval(cargarDatosRestaurante, 4000);
     return () => {
       window.removeEventListener('offline', manejarPerdidaRed);
       window.removeEventListener('online', manejarReconexionRed);
       clearInterval(intervalo);
     };
-  }, [idReal, ultimoConteoPedidos]);
+  }, [cargarDatosRestaurante, vaciarDatosPorDesconexion]);
 
   const ejecutarCambioCaja = async (abrir) => {
     if (await bloquearSiSinConexion()) return;
@@ -1032,13 +948,15 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     if (procesandoFotoPlatillo) return;
 
     try {
+      const imagenLimpia = formData.imagenUrl || '';
       const payload = {
         nombre: formData.nombre,
         descripcion: formData.descripcion,
         disponible: Boolean(formData.disponible),
         tenantId: idReal,
         precio: parseFloat(formData.precio),
-        imagenUrl: formData.imagenUrl || ''
+        imagenUrl: imagenLimpia,
+        ImagenUrl: imagenLimpia
       };
 
       if (editandoId) {
@@ -1046,14 +964,14 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
           ...payload,
           id: editandoId
         });
-        persistirFotoPlatilloLocal(editandoId, formData.imagenUrl || '');
+        persistirFotoPlatilloLocal(editandoId, imagenLimpia);
         mostrarMensaje("Platillo actualizado exitosamente.", 3500);
         setEditandoId(null);
       } else {
         const res = await api.post('/productos', payload);
         const nuevoId = res?.data?.id ?? res?.data?.Id;
         if (nuevoId) {
-          persistirFotoPlatilloLocal(nuevoId, formData.imagenUrl || '');
+          persistirFotoPlatilloLocal(nuevoId, imagenLimpia);
         }
         mostrarMensaje("Platillo agregado al menú.", 3500);
       }

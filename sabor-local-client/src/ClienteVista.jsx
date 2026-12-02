@@ -3,6 +3,7 @@ import api from './ApiClient';
 import {
   obtenerEtiquetaModalidad,
   leerModalidadLocal,
+  guardarModalidadLocal,
   EVENTO_MODALIDAD_CAMBIADA
 } from './modalidadesServicio';
 
@@ -486,7 +487,7 @@ function ClienteVista({
       window.removeEventListener(EVENTO_MODALIDAD_CAMBIADA, sincronizarModalidad);
       window.removeEventListener('storage', sincronizarModalidad);
     };
-  }, [comercioId]);
+  }, [comercioId, comercio]);
 
   useEffect(() => {
     const sincronizarPromociones = () => {
@@ -505,7 +506,7 @@ function ClienteVista({
       window.removeEventListener(EVENTO_PROMOCIONES_CAMBIADAS, sincronizarPromociones);
       window.removeEventListener('storage', sincronizarPromociones);
     };
-  }, [comercioId]);
+  }, [comercioId, comercio]);
 
   const esPedidoVisibleActivo = (pedido, ahora = Date.now(), mapaOcultos = null) => {
     if (!pedido || pedido.ocultoPorTiempo) return false;
@@ -630,43 +631,58 @@ function ClienteVista({
     }
   }, []);
 
-  const refrescarBancoDesdeApi = useCallback(async () => {
+  const sincronizarComercioEnVivo = useCallback(async () => {
     const idTarget = comercioRef.current?.id;
-    if (!idTarget || !enLineaRef.current) return;
+    if (!idTarget || !enLineaRef.current || !navigator.onLine) return;
 
     try {
       const res = await api.get(`/comercios/${idTarget}`, {
-        timeout: 2500,
+        timeout: 4000,
         headers: { 'Cache-Control': 'no-cache' }
       });
       const data = res?.data;
       if (!data || typeof data !== 'object') return;
 
+      const modalidadApi = data.modalidadServicio ?? data.ModalidadServicio;
+      if (modalidadApi) {
+        const modLimpia = String(modalidadApi).toUpperCase().trim();
+        setModalidadComercio((prev) => (prev === modLimpia ? prev : modLimpia));
+        guardarModalidadLocal(idTarget, modLimpia);
+        if (comercioRef.current?.nombreComercio) {
+          guardarModalidadLocal(comercioRef.current.nombreComercio, modLimpia);
+        }
+        window.dispatchEvent(
+          new CustomEvent(EVENTO_MODALIDAD_CAMBIADA, {
+            detail: { comercioId: idTarget, modalidadServicio: modLimpia }
+          })
+        );
+      }
+
       const bancoRaw = data.banco ?? data.Banco;
       const cuentaRaw = data.numeroCuenta ?? data.NumeroCuenta;
       const titularRaw = data.titular ?? data.Titular;
 
-      if (bancoRaw === undefined && cuentaRaw === undefined && titularRaw === undefined) {
-        return;
+      if (bancoRaw !== undefined || cuentaRaw !== undefined || titularRaw !== undefined) {
+        const actualizado = {
+          banco: String(bancoRaw ?? '').trim(),
+          numeroCuenta: String(cuentaRaw ?? '').trim(),
+          titular: String(titularRaw ?? '').trim()
+        };
+
+        setDatosBancoRestaurante((prev) => {
+          if (JSON.stringify(prev) === JSON.stringify(actualizado)) {
+            return prev;
+          }
+          persistirBancoLocal(comercioRef.current, actualizado);
+          return actualizado;
+        });
       }
-
-      const actualizado = {
-        banco: String(bancoRaw ?? '').trim(),
-        numeroCuenta: String(cuentaRaw ?? '').trim(),
-        titular: String(titularRaw ?? '').trim()
-      };
-
-      setDatosBancoRestaurante((prev) => {
-        if (JSON.stringify(prev) === JSON.stringify(actualizado)) {
-          return prev;
-        }
-        persistirBancoLocal(comercioRef.current, actualizado);
-        return actualizado;
-      });
     } catch {
       // Conservar datos actuales si falla la consulta
     }
   }, [persistirBancoLocal]);
+
+  const refrescarBancoDesdeApi = sincronizarComercioEnVivo;
 
   const limpiarFormularioCheckout = () => {
     setTipoEntregaPedido('DOMICILIO');
@@ -709,7 +725,7 @@ function ClienteVista({
     if (!modalCheckout || metodoPago !== 'Transferencia Bancaria') return;
 
     refrescarBancoDesdeApi();
-    const intervaloBanco = setInterval(refrescarBancoDesdeApi, 3000);
+    const intervaloBanco = setInterval(refrescarBancoDesdeApi, 5000);
 
     return () => {
       clearInterval(intervaloBanco);
@@ -820,55 +836,30 @@ function ClienteVista({
 
     try {
       const res = await api.get(`/productos/comercio/${comercioId}`, {
-        timeout: 2500,
+        timeout: 4000,
         headers: { 'Cache-Control': 'no-cache' }
       });
       if (canceladoRef.current) return;
       onRecuperarConexionRef.current();
-      let listaFinal = [];
-      if (Array.isArray(res?.data) && res.data.length > 0) {
-        listaFinal = res.data;
-      } else {
-        const resGeneral = await api.get('/productos', {
-          timeout: 2500,
-          headers: { 'Cache-Control': 'no-cache' }
-        });
-        if (canceladoRef.current) return;
-        listaFinal = (resGeneral?.data || []).filter(
-          (p) => p.tenantId === comercioId || p.tenantId === 1 || !p.tenantId
-        );
-      }
+      const listaFinal = Array.isArray(res?.data)
+        ? res.data.filter((p) => Number(p?.tenantId ?? comercioId) === Number(comercioId))
+        : [];
       setProductos((prev) =>
         JSON.stringify(prev) === JSON.stringify(listaFinal) ? prev : listaFinal
       );
       guardarEnDirectorioOffline(comercioRef.current, listaFinal);
       setError(null);
     } catch {
-      try {
-        const resGeneral = await api.get('/productos', {
-          timeout: 2500,
-          headers: { 'Cache-Control': 'no-cache' }
+      if (canceladoRef.current) return;
+      onPerderConexionRef.current();
+      if (cacheGuardada) {
+        setProductos((prev) => {
+          const parsed = JSON.parse(cacheGuardada);
+          return JSON.stringify(prev) === JSON.stringify(parsed) ? prev : parsed;
         });
-        if (canceladoRef.current) return;
-        onRecuperarConexionRef.current();
-        const datosGen = Array.isArray(resGeneral?.data) ? resGeneral.data : [];
-        setProductos((prev) =>
-          JSON.stringify(prev) === JSON.stringify(datosGen) ? prev : datosGen
-        );
-        guardarEnDirectorioOffline(comercioRef.current, datosGen);
         setError(null);
-      } catch {
-        if (canceladoRef.current) return;
-        onPerderConexionRef.current();
-        if (cacheGuardada) {
-          setProductos((prev) => {
-            const parsed = JSON.parse(cacheGuardada);
-            return JSON.stringify(prev) === JSON.stringify(parsed) ? prev : parsed;
-          });
-          setError(null);
-        } else if (productosRef.current.length === 0) {
-          setError('No se pudo cargar el menú de este comercio.');
-        }
+      } else if (productosRef.current.length === 0) {
+        setError('No se pudo cargar el menú de este comercio.');
       }
     } finally {
       cargandoMenuRef.current = false;
@@ -881,11 +872,18 @@ function ClienteVista({
 
     const canceladoRef = { current: false };
     cargarProductosDelComercio({ canceladoRef });
+    sincronizarComercioEnVivo();
 
     const alActualizarFotos = () => {
       sincronizarFotosPlatillos();
       cargarProductosDelComercio({ canceladoRef });
     };
+
+    const intervaloVivo = setInterval(() => {
+      if (canceladoRef.current || !enLineaRef.current || !navigator.onLine) return;
+      sincronizarComercioEnVivo();
+      cargarProductosDelComercio({ canceladoRef });
+    }, 4500);
 
     window.addEventListener(EVENTO_FOTOS_PLATILLOS_CAMBIADAS, alActualizarFotos);
     window.addEventListener('storage', alActualizarFotos);
@@ -893,10 +891,11 @@ function ClienteVista({
     return () => {
       canceladoRef.current = true;
       cargandoMenuRef.current = false;
+      clearInterval(intervaloVivo);
       window.removeEventListener(EVENTO_FOTOS_PLATILLOS_CAMBIADAS, alActualizarFotos);
       window.removeEventListener('storage', alActualizarFotos);
     };
-  }, [comercioId, cargarProductosDelComercio, sincronizarFotosPlatillos]);
+  }, [comercioId, cargarProductosDelComercio, sincronizarFotosPlatillos, sincronizarComercioEnVivo]);
 
   const persistirPedidoActivoEnStorage = (pedidoObj) => {
     try {
@@ -987,10 +986,10 @@ function ClienteVista({
         });
 
         const telReferencia = String(localStorage.getItem('clienteTelefono') || '').trim();
-        if (!enLineaRef.current) return;
+        if (!enLineaRef.current || !navigator.onLine) return;
 
-        const res = await api.get('/pedidos', {
-          timeout: 2500,
+        const res = await api.get(`/pedidos/comercio/${comercioId}`, {
+          timeout: 4000,
           headers: { 'Cache-Control': 'no-cache' }
         });
         if (!montado) return;
@@ -1071,7 +1070,7 @@ function ClienteVista({
     };
 
     verificarEstatusPedidos();
-    const intervalPedidos = setInterval(verificarEstatusPedidos, 5000);
+    const intervalPedidos = setInterval(verificarEstatusPedidos, 4000);
     const intervalExpiracion = setInterval(limpiarExpirados, 1000);
 
     return () => {
@@ -1505,7 +1504,7 @@ function ClienteVista({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {productos.map((prod) => {
           const puedeAgregarProd = !esSoloLocal && enLinea && estaAbierto;
-          const fotoProd = fotosPlatillos[String(prod.id)] || prod.imagenUrl || prod.ImagenUrl || '';
+          const fotoProd = prod.imagenUrl || prod.ImagenUrl || fotosPlatillos[String(prod.id)] || '';
           return (
             <div
               key={prod.id}
