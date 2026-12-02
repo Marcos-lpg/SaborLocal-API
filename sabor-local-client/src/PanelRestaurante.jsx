@@ -508,34 +508,31 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   const handleCambiarModalidad = async (nuevaModalidad) => {
     if (await bloquearSiSinConexion()) return;
 
+    const modalidadLimpia = String(nuevaModalidad || 'LOCAL_Y_DOMICILIO').toUpperCase().trim();
     editandoModalidadRef.current = true;
-    setModalidadServicio(nuevaModalidad);
-    guardarModalidadLocal(idReal, nuevaModalidad);
-    if (tituloNegocioRef.current) guardarModalidadLocal(tituloNegocioRef.current, nuevaModalidad);
-    if (nombreComercio) guardarModalidadLocal(nombreComercio, nuevaModalidad);
-    if (correoNegocio) guardarModalidadLocal(correoNegocio, nuevaModalidad);
+    setModalidadServicio(modalidadLimpia);
 
     try {
       await api.put(`/comercios/${idReal}/modalidad`, {
-        modalidadServicio: nuevaModalidad,
-        ModalidadServicio: nuevaModalidad
+        modalidadServicio: modalidadLimpia,
+        ModalidadServicio: modalidadLimpia
       });
-    } catch {
-      try {
-        await api.put(`/comercios/${idReal}`, {
-          modalidadServicio: nuevaModalidad,
-          ModalidadServicio: nuevaModalidad
-        });
-      } catch {
-        // Queda guardado localmente y sincronizado por evento
-      }
+
+      guardarModalidadLocal(idReal, modalidadLimpia);
+      if (tituloNegocioRef.current) guardarModalidadLocal(tituloNegocioRef.current, modalidadLimpia);
+      if (nombreComercio) guardarModalidadLocal(nombreComercio, modalidadLimpia);
+      if (correoNegocio) guardarModalidadLocal(correoNegocio, modalidadLimpia);
+
+      mostrarMensaje(`Modalidad actualizada en vivo: ${obtenerEtiquetaModalidad(modalidadLimpia)}.`, 3500);
+    } catch (err) {
+      console.error("Error al guardar modalidad en servidor:", err);
+      setError("No se pudo guardar la modalidad en el servidor. Verifica tu API y base de datos.");
+      setTimeout(() => setError(null), 4000);
     } finally {
       setTimeout(() => {
         editandoModalidadRef.current = false;
       }, 1500);
     }
-
-    mostrarMensaje(`Modalidad actualizada: ${obtenerEtiquetaModalidad(nuevaModalidad)}.`, 3500);
   };
 
   useEffect(() => {
@@ -716,7 +713,10 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     cargandoRef.current = true;
 
     try {
-      const resCom = await api.get(`/comercios/${idReal}`, { timeout: 4500 });
+      const resCom = await api.get(`/comercios/${idReal}`, {
+        timeout: 4500,
+        headers: { 'Cache-Control': 'no-cache' }
+      });
       const com = resCom?.data;
       let nombreResuelto = tituloNegocioRef.current;
 
@@ -727,9 +727,10 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
         }
         const modalidadApi = com.modalidadServicio || com.ModalidadServicio;
         if (modalidadApi && !editandoModalidadRef.current) {
-          setModalidadServicio(modalidadApi);
-          guardarModalidadLocal(idReal, modalidadApi);
-          if (nombreResuelto) guardarModalidadLocal(nombreResuelto, modalidadApi);
+          const modLimpia = String(modalidadApi).toUpperCase().trim();
+          setModalidadServicio(modLimpia);
+          guardarModalidadLocal(idReal, modLimpia);
+          if (nombreResuelto) guardarModalidadLocal(nombreResuelto, modLimpia);
         }
         setEstaAbierto(com.estaAbierto !== false);
         setUltimoCierreCaja(com.ultimoCierreCaja || null);
@@ -777,8 +778,14 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       }
 
       const [resProd, resPedidos] = await Promise.all([
-        api.get(`/productos/comercio/${idReal}`, { timeout: 4500 }),
-        api.get(`/pedidos/comercio/${idReal}`, { timeout: 4500 })
+        api.get(`/productos/comercio/${idReal}`, {
+          timeout: 4500,
+          headers: { 'Cache-Control': 'no-cache' }
+        }),
+        api.get(`/pedidos/comercio/${idReal}`, {
+          timeout: 4500,
+          headers: { 'Cache-Control': 'no-cache' }
+        })
       ]);
 
       const mapaLocalActual = leerFotosPlatillosLocal(idReal);
@@ -986,7 +993,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
           id: editandoId
         });
         persistirFotoPlatilloLocal(editandoId, imagenLimpia);
-        mostrarMensaje("Platillo actualizado exitosamente.", 3500);
+        mostrarMensaje("Platillo actualizado en vivo para todos los clientes.", 3500);
         setEditandoId(null);
       } else {
         const res = await api.post('/productos', payload);
@@ -994,7 +1001,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
         if (nuevoId) {
           persistirFotoPlatilloLocal(nuevoId, imagenLimpia);
         }
-        mostrarMensaje("Platillo agregado al menú.", 3500);
+        mostrarMensaje("Platillo agregado al menú en vivo.", 3500);
       }
 
       setFormData({ nombre: '', descripcion: '', precio: '', disponible: true, imagenUrl: '' });

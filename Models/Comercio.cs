@@ -27,6 +27,8 @@ namespace SaborLocal.API.Models
 
         public string MetodosPago { get; set; } = "Efectivo, Transferencia";
 
+        public string ModalidadServicio { get; set; } = "LOCAL_Y_DOMICILIO";
+
         [Required]
         public string NombreDuenio { get; set; } = string.Empty;
 

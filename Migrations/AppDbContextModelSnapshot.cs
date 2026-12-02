@@ -79,6 +79,10 @@ namespace SaborLocal.API.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("ModalidadServicio")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("NombreComercio")
                         .IsRequired()
                         .HasColumnType("text");
@@ -229,6 +233,9 @@ namespace SaborLocal.API.Migrations
 
                     b.Property<bool>("Disponible")
                         .HasColumnType("boolean");
+
+                    b.Property<string>("ImagenUrl")
+                        .HasColumnType("text");
 
                     b.Property<string>("Nombre")
                         .IsRequired()

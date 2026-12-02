@@ -49,13 +49,17 @@ namespace SaborLocal.API.Controllers
                 return BadRequest("El TenantId del comercio es obligatorio.");
             }
 
+            producto.ImagenUrl = string.IsNullOrWhiteSpace(producto.ImagenUrl)
+                ? null
+                : producto.ImagenUrl.Trim();
+
             _context.Productos.Add(producto);
             await _context.SaveChangesAsync();
 
             return CreatedAtAction(nameof(GetProductosPorComercio), new { tenantId = producto.TenantId }, producto);
         }
 
-        // PUT: api/productos/5 (Actualiza nombre, precio o disponibilidad)
+        // PUT: api/productos/5 (Actualiza nombre, precio, disponibilidad o foto)
         [HttpPut("{id}")]
         public async Task<IActionResult> PutProducto(int id, Producto producto)
         {
@@ -64,22 +68,37 @@ namespace SaborLocal.API.Controllers
                 return BadRequest("El ID del producto no coincide.");
             }
 
-            _context.Entry(producto).State = EntityState.Modified;
-
-            try
+            var existente = await _context.Productos.FindAsync(id);
+            if (existente == null)
             {
-                await _context.SaveChangesAsync();
-            }
-            catch (DbUpdateConcurrencyException)
-            {
-                if (!await _context.Productos.AnyAsync(p => p.Id == id))
-                {
-                    return NotFound("El producto no existe.");
-                }
-                throw;
+                return NotFound("El producto no existe.");
             }
 
-            return Ok(new { mensaje = "Producto actualizado correctamente." });
+            existente.Nombre = producto.Nombre;
+            existente.Descripcion = producto.Descripcion;
+            existente.Precio = producto.Precio;
+            existente.Categoria = string.IsNullOrWhiteSpace(producto.Categoria)
+                ? existente.Categoria
+                : producto.Categoria;
+            existente.Disponible = producto.Disponible;
+
+            if (producto.TenantId > 0)
+            {
+                existente.TenantId = producto.TenantId;
+            }
+
+            // Si viene ImagenUrl explícita (incluyendo string vacío para quitarla), se actualiza;
+            // si viene null, conserva la que ya estaba en BD.
+            if (producto.ImagenUrl != null)
+            {
+                existente.ImagenUrl = string.IsNullOrWhiteSpace(producto.ImagenUrl)
+                    ? null
+                    : producto.ImagenUrl.Trim();
+            }
+
+            await _context.SaveChangesAsync();
+
+            return Ok(new { mensaje = "Producto actualizado correctamente.", producto = existente });
         }
 
         // DELETE: api/productos/5 (Elimina platillo del menú)

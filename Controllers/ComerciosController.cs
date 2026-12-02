@@ -62,6 +62,7 @@ namespace SaborLocal.API.Controllers
                     Direccion = dto.Direccion,
                     Telefono = dto.TelefonoComercio,
                     MetodosPago = string.IsNullOrEmpty(dto.MetodosPago) ? "Efectivo, Transferencia" : dto.MetodosPago,
+                    ModalidadServicio = "LOCAL_Y_DOMICILIO",
                     NombreDuenio = dto.NombreDuenio,
                     CorreoDuenio = dto.CorreoDuenio,
                     Contrasena = dto.Contrasena,
@@ -108,6 +109,31 @@ namespace SaborLocal.API.Controllers
             await _context.SaveChangesAsync();
 
             return Ok(new { mensaje = $"Estado actualizado a {dto.Estado} exitosamente." });
+        }
+
+        // PUT: api/comercios/5/modalidad (Actualiza modalidad de servicio en tiempo real para clientes)
+        [HttpPut("{id}/modalidad")]
+        public async Task<IActionResult> ActualizarModalidadComercio(int id, [FromBody] ModalidadDto dto)
+        {
+            var comercio = await _context.Comercios.FindAsync(id);
+            if (comercio == null)
+            {
+                return NotFound("Comercio no encontrado.");
+            }
+
+            var modalidadLimpia = string.IsNullOrWhiteSpace(dto.ModalidadServicio)
+                ? "LOCAL_Y_DOMICILIO"
+                : dto.ModalidadServicio.Trim().ToUpperInvariant();
+
+            comercio.ModalidadServicio = modalidadLimpia;
+            await _context.SaveChangesAsync();
+
+            return Ok(new
+            {
+                mensaje = "Modalidad de servicio actualizada correctamente.",
+                modalidadServicio = comercio.ModalidadServicio,
+                comercio
+            });
         }
 
         // PUT: api/comercios/5/caja (Abrir o cerrar caja / iniciar ventas o cerrar día)
@@ -249,6 +275,11 @@ namespace SaborLocal.API.Controllers
     public class EstadoDto
     {
         public string Estado { get; set; } = string.Empty;
+    }
+
+    public class ModalidadDto
+    {
+        public string? ModalidadServicio { get; set; }
     }
 
     public class CajaDto

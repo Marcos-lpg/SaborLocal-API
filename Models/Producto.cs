@@ -25,8 +25,8 @@ namespace SaborLocal.API.Models
 
         public bool Disponible { get; set; } = true;
 
-        // Foto del platillo (sin requerir migración si no existe columna en BD)
-        [NotMapped]
+        // Foto del platillo persistida en base de datos
+        [Column(TypeName = "text")]
         public string? ImagenUrl { get; set; }
     }
 }

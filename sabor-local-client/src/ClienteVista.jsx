@@ -14,7 +14,22 @@ const EVENTO_FOTOS_PLATILLOS_CAMBIADAS = 'saborlocal:fotos_platillos_cambiadas';
 const CLAVE_PEDIDOS_ACTIVOS = 'saborlocal_pedidos_activos';
 const CLAVE_PEDIDOS_OCULTOS = 'saborlocal_pedidos_completados_ocultos';
 
-const resolverFotoPlatilloCliente = (prod, mapaFotosLocal = {}) => {
+const formatearUrlImagen = (raw) => {
+  if (!raw) return '';
+  const limpio = String(raw).trim();
+  if (!limpio) return '';
+  if (
+    limpio.startsWith('data:') ||
+    limpio.startsWith('http://') ||
+    limpio.startsWith('https://') ||
+    limpio.startsWith('/')
+  ) {
+    return limpio;
+  }
+  return `data:image/jpeg;base64,${limpio}`;
+};
+
+const resolverFotoPlatilloCliente = (prod, mapaFotosLocal = {}, permitirRespaldoLocal = true) => {
   if (!prod) return '';
   const directa =
     prod.imagenUrl ||
@@ -25,19 +40,11 @@ const resolverFotoPlatilloCliente = (prod, mapaFotosLocal = {}) => {
     prod.Imagen ||
     '';
   if (String(directa).trim()) {
-    const limpio = String(directa).trim();
-    if (
-      limpio.startsWith('data:') ||
-      limpio.startsWith('http://') ||
-      limpio.startsWith('https://') ||
-      limpio.startsWith('/')
-    ) {
-      return limpio;
-    }
-    return `data:image/jpeg;base64,${limpio}`;
+    return formatearUrlImagen(directa);
   }
+  if (!permitirRespaldoLocal) return '';
   const idStr = String(prod.id ?? prod.Id ?? '').trim();
-  return idStr && mapaFotosLocal[idStr] ? String(mapaFotosLocal[idStr]).trim() : '';
+  return idStr && mapaFotosLocal[idStr] ? formatearUrlImagen(mapaFotosLocal[idStr]) : '';
 };
 
 const leerFotosPlatillosGuardadas = (idCom) => {
@@ -661,7 +668,7 @@ function ClienteVista({
 
   const sincronizarComercioEnVivo = useCallback(async () => {
     const idTarget = comercioRef.current?.id;
-    if (!idTarget || !enLineaRef.current || !navigator.onLine) return;
+    if (!idTarget || !navigator.onLine) return;
 
     try {
       const res = await api.get(`/comercios/${idTarget}`, {
@@ -672,18 +679,13 @@ function ClienteVista({
       if (!data || typeof data !== 'object') return;
 
       const modalidadApi = data.modalidadServicio ?? data.ModalidadServicio;
-      if (modalidadApi) {
-        const modLimpia = String(modalidadApi).toUpperCase().trim();
+      if (modalidadApi !== undefined && modalidadApi !== null) {
+        const modLimpia = String(modalidadApi).toUpperCase().trim() || 'LOCAL_Y_DOMICILIO';
         setModalidadComercio((prev) => (prev === modLimpia ? prev : modLimpia));
         guardarModalidadLocal(idTarget, modLimpia);
         if (comercioRef.current?.nombreComercio) {
           guardarModalidadLocal(comercioRef.current.nombreComercio, modLimpia);
         }
-        window.dispatchEvent(
-          new CustomEvent(EVENTO_MODALIDAD_CAMBIADA, {
-            detail: { comercioId: idTarget, modalidadServicio: modLimpia }
-          })
-        );
       }
 
       const bancoRaw = data.banco ?? data.Banco;
@@ -875,10 +877,11 @@ function ClienteVista({
         ? res.data
             .filter((p) => Number(p?.tenantId ?? comercioId) === Number(comercioId))
             .map((p) => {
-              const fotoResuelta = resolverFotoPlatilloCliente(p, mapaLocal);
-              return fotoResuelta ? { ...p, imagenUrl: fotoResuelta } : p;
+              const fotoResuelta = resolverFotoPlatilloCliente(p, mapaLocal, true);
+              return { ...p, imagenUrl: fotoResuelta };
             })
         : [];
+      setImagenesRotas({});
       setProductos((prev) =>
         JSON.stringify(prev) === JSON.stringify(listaFinal) ? prev : listaFinal
       );
@@ -915,10 +918,10 @@ function ClienteVista({
     };
 
     const intervaloVivo = setInterval(() => {
-      if (canceladoRef.current || !enLineaRef.current || !navigator.onLine) return;
+      if (canceladoRef.current || !navigator.onLine) return;
       sincronizarComercioEnVivo();
       cargarProductosDelComercio({ canceladoRef });
-    }, 4500);
+    }, 3500);
 
     window.addEventListener(EVENTO_FOTOS_PLATILLOS_CAMBIADAS, alActualizarFotos);
     window.addEventListener('storage', alActualizarFotos);
@@ -1541,7 +1544,7 @@ function ClienteVista({
           const puedeAgregarProd = !esSoloLocal && enLinea && estaAbierto;
           const idProdStr = String(prod.id ?? '');
           const fotoProd = !imagenesRotas[idProdStr]
-            ? resolverFotoPlatilloCliente(prod, fotosPlatillos)
+            ? resolverFotoPlatilloCliente(prod, fotosPlatillos, true)
             : '';
 
           return (
