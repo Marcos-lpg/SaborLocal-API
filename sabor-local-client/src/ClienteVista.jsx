@@ -14,6 +14,32 @@ const EVENTO_FOTOS_PLATILLOS_CAMBIADAS = 'saborlocal:fotos_platillos_cambiadas';
 const CLAVE_PEDIDOS_ACTIVOS = 'saborlocal_pedidos_activos';
 const CLAVE_PEDIDOS_OCULTOS = 'saborlocal_pedidos_completados_ocultos';
 
+const resolverFotoPlatilloCliente = (prod, mapaFotosLocal = {}) => {
+  if (!prod) return '';
+  const directa =
+    prod.imagenUrl ||
+    prod.ImagenUrl ||
+    prod.fotoUrl ||
+    prod.FotoUrl ||
+    prod.imagen ||
+    prod.Imagen ||
+    '';
+  if (String(directa).trim()) {
+    const limpio = String(directa).trim();
+    if (
+      limpio.startsWith('data:') ||
+      limpio.startsWith('http://') ||
+      limpio.startsWith('https://') ||
+      limpio.startsWith('/')
+    ) {
+      return limpio;
+    }
+    return `data:image/jpeg;base64,${limpio}`;
+  }
+  const idStr = String(prod.id ?? prod.Id ?? '').trim();
+  return idStr && mapaFotosLocal[idStr] ? String(mapaFotosLocal[idStr]).trim() : '';
+};
+
 const leerFotosPlatillosGuardadas = (idCom) => {
   if (!idCom) return {};
   try {
@@ -370,6 +396,7 @@ function ClienteVista({
   const comercioId = comercio?.id;
   const [productos, setProductos] = useState([]);
   const [fotosPlatillos, setFotosPlatillos] = useState(() => leerFotosPlatillosGuardadas(comercioId));
+  const [imagenesRotas, setImagenesRotas] = useState({});
   const [promociones, setPromociones] = useState(() => leerPromocionesParaComercio(comercio));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -448,6 +475,7 @@ function ClienteVista({
 
   const sincronizarFotosPlatillos = useCallback((evento) => {
     if (!comercioId) return;
+    setImagenesRotas({});
     const detalle = evento?.detail;
     if (detalle && Number(detalle.comercioId) === Number(comercioId) && detalle.fotosPlatillos) {
       setFotosPlatillos((prev) =>
@@ -738,6 +766,7 @@ function ClienteVista({
       setCarrito([]);
       setCarrito(leerCarritoGuardado(comercioId));
       setProductos([]);
+      setImagenesRotas({});
     }
     if (comercioId) {
       setMisPedidos(leerPedidosActivosGuardados(comercioId));
@@ -841,8 +870,14 @@ function ClienteVista({
       });
       if (canceladoRef.current) return;
       onRecuperarConexionRef.current();
+      const mapaLocal = leerFotosPlatillosGuardadas(comercioId);
       const listaFinal = Array.isArray(res?.data)
-        ? res.data.filter((p) => Number(p?.tenantId ?? comercioId) === Number(comercioId))
+        ? res.data
+            .filter((p) => Number(p?.tenantId ?? comercioId) === Number(comercioId))
+            .map((p) => {
+              const fotoResuelta = resolverFotoPlatilloCliente(p, mapaLocal);
+              return fotoResuelta ? { ...p, imagenUrl: fotoResuelta } : p;
+            })
         : [];
       setProductos((prev) =>
         JSON.stringify(prev) === JSON.stringify(listaFinal) ? prev : listaFinal
@@ -1504,7 +1539,11 @@ function ClienteVista({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {productos.map((prod) => {
           const puedeAgregarProd = !esSoloLocal && enLinea && estaAbierto;
-          const fotoProd = prod.imagenUrl || prod.ImagenUrl || fotosPlatillos[String(prod.id)] || '';
+          const idProdStr = String(prod.id ?? '');
+          const fotoProd = !imagenesRotas[idProdStr]
+            ? resolverFotoPlatilloCliente(prod, fotosPlatillos)
+            : '';
+
           return (
             <div
               key={prod.id}
@@ -1520,6 +1559,9 @@ function ClienteVista({
                     <img
                       src={fotoProd}
                       alt={prod.nombre}
+                      onError={() =>
+                        setImagenesRotas((prev) => ({ ...prev, [idProdStr]: true }))
+                      }
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -1630,7 +1672,20 @@ function ClienteVista({
         })}
       </div>
     );
-  }, [productos, promociones, fotosPlatillos, esSoloLocal, enLinea, estaAbierto, carritoInhabilitadoPorCierre, temaClaro]);
+  }, [
+    productos,
+    promociones,
+    fotosPlatillos,
+    imagenesRotas,
+    esSoloLocal,
+    enLinea,
+    estaAbierto,
+    carritoInhabilitadoPorCierre,
+    temaClaro,
+    tPrincipal,
+    tSecundario,
+    tPrecio
+  ]);
 
   const etiquetaEstadoComercio = !enLinea
     ? 'GUARDADO'

@@ -17,6 +17,21 @@ const MENSAJE_SIN_CONEXION_PANEL =
 const MENSAJE_BLOQUEO_SIN_CONEXION =
   'Sin conexión tu panel se restablecera cuando regrese la conexión.';
 
+const obtenerFotoProducto = (prod, mapaFotosLocal = {}) => {
+  if (!prod) return '';
+  const directa =
+    prod.imagenUrl ||
+    prod.ImagenUrl ||
+    prod.fotoUrl ||
+    prod.FotoUrl ||
+    prod.imagen ||
+    prod.Imagen ||
+    '';
+  if (String(directa).trim()) return String(directa).trim();
+  const idStr = String(prod.id ?? prod.Id ?? '').trim();
+  return idStr && mapaFotosLocal[idStr] ? String(mapaFotosLocal[idStr]).trim() : '';
+};
+
 const leerPromocionesComercio = (claveId) => {
   try {
     const raw = localStorage.getItem(`saborlocal_promociones_${claveId}`) || '[]';
@@ -766,8 +781,14 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
         api.get(`/pedidos/comercio/${idReal}`, { timeout: 4500 })
       ]);
 
+      const mapaLocalActual = leerFotosPlatillosLocal(idReal);
       const listaProductos = Array.isArray(resProd?.data)
-        ? resProd.data.filter((p) => Number(p?.tenantId ?? idReal) === Number(idReal))
+        ? resProd.data
+            .filter((p) => Number(p?.tenantId ?? idReal) === Number(idReal))
+            .map((p) => {
+              const fotoResuelta = obtenerFotoProducto(p, mapaLocalActual);
+              return fotoResuelta ? { ...p, imagenUrl: fotoResuelta } : p;
+            })
         : [];
 
       const listaPedidos = (Array.isArray(resPedidos?.data) ? resPedidos.data : []).filter(
@@ -899,7 +920,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
 
     setProcesandoFotoPlatillo(true);
     try {
-      const compressedBase64 = await comprimirImagenBase64(file, 600, 0.78);
+      const compressedBase64 = await comprimirImagenBase64(file, 520, 0.72);
       setFormData((prev) => ({ ...prev, imagenUrl: compressedBase64 }));
     } catch {
       setError("No se pudo procesar la foto del platillo.");
@@ -977,7 +998,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       }
 
       setFormData({ nombre: '', descripcion: '', precio: '', disponible: true, imagenUrl: '' });
-      cargarDatosRestaurante();
+      await cargarDatosRestaurante();
     } catch {
       vaciarDatosPorDesconexion();
     }
@@ -985,7 +1006,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
 
   const iniciarEdicion = async (prod) => {
     if (await bloquearSiSinConexion()) return;
-    const fotoActual = prod.imagenUrl || prod.ImagenUrl || fotosPlatillos[String(prod.id)] || '';
+    const fotoActual = obtenerFotoProducto(prod, fotosPlatillos);
     setEditandoId(prod.id);
     setFormData({
       nombre: prod.nombre,
@@ -1837,7 +1858,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     {productos.map(prod => {
-                      const fotoProd = prod.imagenUrl || prod.ImagenUrl || fotosPlatillos[String(prod.id)] || '';
+                      const fotoProd = obtenerFotoProducto(prod, fotosPlatillos);
                       return (
                         <div key={prod.id} className={`p-3.5 rounded-xl border border-amber-400/25 flex justify-between items-start gap-3 ${tCajaSub}`}>
                           <div className="flex items-start gap-3 min-w-0">
