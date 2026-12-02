@@ -263,6 +263,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   const [fotosPlatillos, setFotosPlatillos] = useState(() => leerFotosPlatillosLocal(idReal));
   const [pedidos, setPedidos] = useState([]);
   const [repartidoresPorPedido, setRepartidoresPorPedido] = useState(() => leerRepartidoresGuardados(idReal));
+  const [comprobanteAbierto, setComprobanteAbierto] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(() => (!navigator.onLine ? MENSAJE_SIN_CONEXION_PANEL : null));
   const [sinConexion, setSinConexion] = useState(() => !navigator.onLine);
@@ -302,6 +303,8 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   );
   const [guardandoBanco, setGuardandoBanco] = useState(false);
   const [bancoGuardadoFeedback, setBancoGuardadoFeedback] = useState(false);
+  const editandoBancoRef = useRef(false);
+  const bancoInicializadoRef = useRef(false);
 
   const [estaAbierto, setEstaAbierto] = useState(true);
   const [ultimoCierreCaja, setUltimoCierreCaja] = useState(null);
@@ -382,6 +385,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
     setEditandoPromoId(null);
     setPedidos([]);
     setProductos([]);
+    setComprobanteAbierto(null);
     setNuevaAlertaPedido(false);
     setUltimoConteoPedidos(0);
     setConfirmarCerrarCaja(false);
@@ -602,15 +606,21 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
   };
 
   useEffect(() => {
+    bancoInicializadoRef.current = false;
+  }, [idReal, correoNegocio]);
+
+  useEffect(() => {
+    if (editandoBancoRef.current || bancoInicializadoRef.current) return;
     const bancoLeido = leerBancoComercio({
       idReal,
-      nombreComercio: tituloNegocio,
+      nombreComercio: tituloNegocio || nombreComercio,
       correoNegocio
     });
     setDatosBanco(bancoLeido);
-  }, [idReal, tituloNegocio, correoNegocio]);
+    bancoInicializadoRef.current = true;
+  }, [idReal, tituloNegocio, nombreComercio, correoNegocio]);
 
-  const sincronizarBancoLocalYEvento = (bancoObj, nombreRef = tituloNegocio) => {
+  const sincronizarBancoLocalYEvento = (bancoObj, nombreRef = tituloNegocio, actualizarEstado = true) => {
     const limpio = {
       banco: String(bancoObj?.banco ?? bancoObj?.Banco ?? '').trim(),
       numeroCuenta: String(bancoObj?.numeroCuenta ?? bancoObj?.NumeroCuenta ?? '').trim(),
@@ -626,7 +636,9 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
       localStorage.setItem(`banco_${clave}`, JSON.stringify(limpio));
     });
 
-    setDatosBanco(limpio);
+    if (actualizarEstado && !editandoBancoRef.current) {
+      setDatosBanco(limpio);
+    }
     window.dispatchEvent(
       new CustomEvent(EVENTO_BANCO_CAMBIADO, {
         detail: { comercioId: idReal, nombreComercio: nombreRef, banco: limpio }
@@ -642,6 +654,7 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
 
     setGuardandoBanco(true);
     setBancoGuardadoFeedback(false);
+    editandoBancoRef.current = false;
 
     const limpio = {
       banco: datosBanco.banco.trim(),
@@ -651,7 +664,8 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
 
     try {
       await api.put(`/comercios/${idReal}/banco`, limpio);
-      sincronizarBancoLocalYEvento(limpio, tituloNegocio);
+      sincronizarBancoLocalYEvento(limpio, tituloNegocio, true);
+      bancoInicializadoRef.current = true;
 
       setGuardandoBanco(false);
       setBancoGuardadoFeedback(true);
@@ -791,15 +805,21 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
           const bancoApi = com.banco ?? com.Banco;
           const cuentaApi = com.numeroCuenta ?? com.NumeroCuenta;
           const titularApi = com.titular ?? com.Titular;
-          if (bancoApi !== undefined || cuentaApi !== undefined || titularApi !== undefined) {
+          if (
+            !editandoBancoRef.current &&
+            !bancoInicializadoRef.current &&
+            (bancoApi !== undefined || cuentaApi !== undefined || titularApi !== undefined)
+          ) {
             sincronizarBancoLocalYEvento(
               {
                 banco: bancoApi ?? '',
                 numeroCuenta: cuentaApi ?? '',
                 titular: titularApi ?? ''
               },
-              nombreResuelto
+              nombreResuelto,
+              true
             );
+            bancoInicializadoRef.current = true;
           }
 
           if (!configCargadaRef.current) {
@@ -1519,6 +1539,11 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                   ) : (
                     pedidosRecibidos.map(ped => {
                       const imagenComprobante = ped.comprobanteUrl || ped.comprobante || ped.imagenComprobante || ped.voucher || ped.urlComprobante;
+                      const srcComprobante = imagenComprobante
+                        ? (imagenComprobante.startsWith('data:') || imagenComprobante.startsWith('http') || imagenComprobante.startsWith('/')
+                            ? imagenComprobante
+                            : `data:image/png;base64,${imagenComprobante}`)
+                        : '';
 
                       return (
                         <div key={ped.id} className="bg-white text-slate-900 p-3 rounded-xl border border-emerald-200 shadow-sm space-y-2">
@@ -1537,16 +1562,20 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                             {ped.detalles?.map((d, i) => <div key={i} className="truncate">• {d.cantidad}x {d.nombreProducto}</div>)}
                           </div>
 
-                          {imagenComprobante && (
+                          {srcComprobante && (
                             <div className="bg-slate-100 p-2 rounded-lg border border-slate-200 text-center space-y-1">
                               <p className="text-[10px] font-extrabold text-indigo-700">📎 Comprobante de Pago:</p>
-                              <a href={imagenComprobante} target="_blank" rel="noopener noreferrer" className="block">
+                              <button
+                                type="button"
+                                onClick={() => setComprobanteAbierto({ src: srcComprobante, orden: ped.id, cliente: ped.clienteNombre })}
+                                className="block w-full cursor-pointer"
+                              >
                                 <img
-                                  src={imagenComprobante.startsWith('data:') || imagenComprobante.startsWith('http') || imagenComprobante.startsWith('/') ? imagenComprobante : `data:image/png;base64,${imagenComprobante}`}
+                                  src={srcComprobante}
                                   alt="Comprobante"
                                   className="w-full h-24 object-cover rounded-md border border-slate-300"
                                 />
-                              </a>
+                              </button>
                             </div>
                           )}
 
@@ -2365,7 +2394,13 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                         type="text"
                         disabled={panelBloqueadoSinConexion}
                         value={datosBanco.banco}
-                        onChange={(e) => setDatosBanco({ ...datosBanco, banco: e.target.value })}
+                        onFocus={() => { editandoBancoRef.current = true; }}
+                        onBlur={() => { editandoBancoRef.current = false; }}
+                        onChange={(e) => {
+                          editandoBancoRef.current = true;
+                          const val = e.target.value;
+                          setDatosBanco((prev) => ({ ...prev, banco: val }));
+                        }}
                         placeholder="Ej. BBVA / Banco Azteca"
                         required
                         className="w-full px-3.5 py-2 bg-[#ebf7f3] border border-emerald-800/15 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 font-bold disabled:opacity-50 disabled:cursor-not-allowed"
@@ -2378,7 +2413,13 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                         type="text"
                         disabled={panelBloqueadoSinConexion}
                         value={datosBanco.numeroCuenta}
-                        onChange={(e) => setDatosBanco({ ...datosBanco, numeroCuenta: e.target.value })}
+                        onFocus={() => { editandoBancoRef.current = true; }}
+                        onBlur={() => { editandoBancoRef.current = false; }}
+                        onChange={(e) => {
+                          editandoBancoRef.current = true;
+                          const val = e.target.value;
+                          setDatosBanco((prev) => ({ ...prev, numeroCuenta: val }));
+                        }}
                         placeholder="Ej. 2343 4567 8765 1234"
                         required
                         className="w-full px-3.5 py-2 bg-[#ebf7f3] border border-emerald-800/15 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 font-bold disabled:opacity-50 disabled:cursor-not-allowed"
@@ -2391,7 +2432,13 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
                         type="text"
                         disabled={panelBloqueadoSinConexion}
                         value={datosBanco.titular}
-                        onChange={(e) => setDatosBanco({ ...datosBanco, titular: e.target.value })}
+                        onFocus={() => { editandoBancoRef.current = true; }}
+                        onBlur={() => { editandoBancoRef.current = false; }}
+                        onChange={(e) => {
+                          editandoBancoRef.current = true;
+                          const val = e.target.value;
+                          setDatosBanco((prev) => ({ ...prev, titular: val }));
+                        }}
                         placeholder="Ej. Marcos Antonio Lopez Garcia"
                         required
                         className="w-full px-3.5 py-2 bg-[#ebf7f3] border border-emerald-800/15 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 font-bold disabled:opacity-50 disabled:cursor-not-allowed"
@@ -2422,6 +2469,50 @@ function PanelRestaurante({ comercioId = 1, nombreComercio = "Mi Negocio", corre
 
         </section>
       </div>
+
+      {comprobanteAbierto && !panelBloqueadoSinConexion && (
+        <div
+          onClick={() => setComprobanteAbierto(null)}
+          className="fixed inset-0 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 z-50"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`neon-amber-card rounded-2xl max-w-lg w-full p-5 space-y-3.5 ${temaClaro ? 'bg-[#f6f3ec] text-slate-950' : 'bg-[#0e1b26] text-slate-100'}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className={`text-sm font-black ${tPrincipal}`}>
+                  📎 Comprobante de Pago • ORD-{comprobanteAbierto.orden}
+                </h3>
+                {comprobanteAbierto.cliente && (
+                  <p className={`text-[11px] font-semibold ${tSuave}`}>
+                    Cliente: {comprobanteAbierto.cliente}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setComprobanteAbierto(null)}
+                className={`px-3 py-1 rounded-lg text-xs font-black transition cursor-pointer ${
+                  temaClaro
+                    ? 'bg-slate-200 hover:bg-slate-300 text-slate-950'
+                    : 'bg-[#172836] hover:bg-[#1f3446] text-slate-200'
+                }`}
+              >
+                Cerrar ✕
+              </button>
+            </div>
+
+            <div className="rounded-xl overflow-hidden border border-amber-400/30 bg-black/40 flex items-center justify-center max-h-[70vh]">
+              <img
+                src={comprobanteAbierto.src}
+                alt={`Comprobante ORD-${comprobanteAbierto.orden}`}
+                className="max-w-full max-h-[68vh] object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {confirmarCerrarCaja && !panelBloqueadoSinConexion && (
         <div
