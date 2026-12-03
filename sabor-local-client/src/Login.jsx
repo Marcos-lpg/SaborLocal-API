@@ -1,5 +1,4 @@
-
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import api from './ApiClient';
 import VerificacionCodigo from './VerificacionCodigo';
 
@@ -10,15 +9,113 @@ function Login({ onLoginExitoso, onIrARegistro }) {
   const [error, setError] = useState(null);
   const [avisoExito, setAvisoExito] = useState(null);
 
+  // Siempre visibles en Login para que el usuario decida cada vez
+  const [promptInstalacion, setPromptInstalacion] = useState(null);
+  const [yaInstalada, setYaInstalada] = useState(false);
+  const [esIOS, setEsIOS] = useState(false);
+  const [avisoApp, setAvisoApp] = useState(null);
+
   // Estados para flujo de recuperación (solo CLIENTE y NEGOCIO)
   const [modoRecuperacion, setModoRecuperacion] = useState(false);
-  const [pasoRecuperacion, setPasoRecuperacion] = useState('CORREO'); // 'CORREO' | 'CODIGO' | 'NUEVA_CLAVE'
+  const [pasoRecuperacion, setPasoRecuperacion] = useState('CORREO');
   const [correoRecuperacion, setCorreoRecuperacion] = useState('');
-  const [rolRecuperacion, setRolRecuperacion] = useState(null); // 'CLIENTE' | 'NEGOCIO'
+  const [rolRecuperacion, setRolRecuperacion] = useState(null);
   const [nuevaContrasena, setNuevaContrasena] = useState('');
   const [confirmarContrasena, setConfirmarContrasena] = useState('');
   const [errorRecuperacion, setErrorRecuperacion] = useState(null);
   const [guardandoClave, setGuardandoClave] = useState(false);
+
+  useEffect(() => {
+    const enModoApp =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true;
+
+    setYaInstalada(enModoApp);
+
+    const dispositivoIOS =
+      /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+    setEsIOS(dispositivoIOS);
+
+    if (typeof navigator.getInstalledRelatedApps === 'function') {
+      navigator
+        .getInstalledRelatedApps()
+        .then((apps) => {
+          if (Array.isArray(apps) && apps.length > 0) {
+            setYaInstalada(true);
+          }
+        })
+        .catch(() => {});
+    }
+
+    const manejarBeforeInstall = (e) => {
+      e.preventDefault();
+      setPromptInstalacion(e);
+    };
+
+    const manejarAppInstalada = () => {
+      setYaInstalada(true);
+      setPromptInstalacion(null);
+      setAvisoApp('¡SaborLocal ya está instalada en tu dispositivo!');
+    };
+
+    window.addEventListener('beforeinstallprompt', manejarBeforeInstall);
+    window.addEventListener('appinstalled', manejarAppInstalada);
+
+    return () => {
+      window.removeEventListener('beforeinstallprompt', manejarBeforeInstall);
+      window.removeEventListener('appinstalled', manejarAppInstalada);
+    };
+  }, []);
+
+  const handleDescargarApp = async () => {
+    setAvisoApp(null);
+
+    const enModoApp =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true;
+
+    if (enModoApp) {
+      window.location.assign(window.location.origin + '/');
+      return;
+    }
+
+    if (promptInstalacion) {
+      promptInstalacion.prompt();
+      const { outcome } = await promptInstalacion.userChoice;
+      if (outcome === 'accepted') {
+        setYaInstalada(true);
+        setAvisoApp('Instalación iniciada. Revisa tu pantalla de inicio o menú de apps.');
+      }
+      setPromptInstalacion(null);
+      return;
+    }
+
+    if (esIOS) {
+      setAvisoApp(
+        'En iPhone/iPad: toca el botón "Compartir" en Safari y selecciona "Agregar a inicio".'
+      );
+      return;
+    }
+
+    if (yaInstalada) {
+      setAvisoApp(
+        'Ya tienes SaborLocal instalada: ábrela desde tu pantalla de inicio o menú de aplicaciones.'
+      );
+      return;
+    }
+
+    setAvisoApp(
+      'Si no aparece la ventana emergente, abre el menú del navegador (⋮) y elige "Instalar aplicación" o "Instalar y crear acceso directo".'
+    );
+  };
+
+  const handleContinuarNavegador = () => {
+    setAvisoApp('Continuando en el navegador web.');
+    const inputCorreo = document.querySelector('input[type="email"]');
+    if (inputCorreo) {
+      inputCorreo.focus();
+    }
+  };
 
   const buscarCuentaClienteONegocio = (emailLower) => {
     const comerciosLocales = JSON.parse(localStorage.getItem('comercios_registrados') || '[]');
@@ -54,13 +151,11 @@ function Login({ onLoginExitoso, onIrARegistro }) {
       if (token) localStorage.setItem('token', token);
       onLoginExitoso(usuario);
     } catch {
-      // 1. Super Admin de respaldo
       if (emailLower.includes('admin') && contrasena === 'Admin123*') {
         onLoginExitoso({ rol: 'SUPERADMIN', nombre: 'Super Admin', correo });
         return;
       }
 
-      // 2. Validar Negocios guardados localmente
       const comerciosLocales = JSON.parse(localStorage.getItem('comercios_registrados') || '[]');
       const comercioEncontrado = comerciosLocales.find(
         (c) => String(c?.correoDuenio || '').toLowerCase().trim() === emailLower
@@ -68,7 +163,7 @@ function Login({ onLoginExitoso, onIrARegistro }) {
 
       if (comercioEncontrado) {
         if (comercioEncontrado.contrasena !== contrasena) {
-          setError("❌ Contraseña incorrecta para este negocio.");
+          setError('❌ Contraseña incorrecta para este negocio.');
           setCargando(false);
           return;
         }
@@ -81,7 +176,6 @@ function Login({ onLoginExitoso, onIrARegistro }) {
         return;
       }
 
-      // 3. Validar Clientes verificados por OTP
       const clientesVerificados = JSON.parse(localStorage.getItem('clientes_verificados') || '[]');
       const clienteEncontrado = clientesVerificados.find(
         (cli) => String(cli?.correo || '').toLowerCase().trim() === emailLower
@@ -89,7 +183,7 @@ function Login({ onLoginExitoso, onIrARegistro }) {
 
       if (clienteEncontrado) {
         if (clienteEncontrado.contrasena !== contrasena) {
-          setError("❌ Contraseña incorrecta.");
+          setError('❌ Contraseña incorrecta.');
           setCargando(false);
           return;
         }
@@ -99,7 +193,7 @@ function Login({ onLoginExitoso, onIrARegistro }) {
           correo
         });
       } else {
-        setError("❌ Acceso denegado: Este correo no está registrado o no ha verificado su código de 6 dígitos.");
+        setError('❌ Acceso denegado: Este correo no está registrado o no ha verificado su código de 6 dígitos.');
       }
     } finally {
       setCargando(false);
@@ -133,18 +227,17 @@ function Login({ onLoginExitoso, onIrARegistro }) {
 
     const emailLower = correoRecuperacion.toLowerCase().trim();
     if (!emailLower) {
-      setErrorRecuperacion("Ingresa tu correo electrónico.");
+      setErrorRecuperacion('Ingresa tu correo electrónico.');
       return;
     }
 
     if (emailLower.includes('admin')) {
-      setErrorRecuperacion("La recuperación por correo solo está habilitada para cuentas de Cliente y Negocio.");
+      setErrorRecuperacion('La recuperación por correo solo está habilitada para cuentas de Cliente y Negocio.');
       return;
     }
 
     let cuenta = buscarCuentaClienteONegocio(emailLower);
 
-    // Si no está en localStorage, intentamos consultar al backend si existe endpoint
     if (!cuenta) {
       try {
         const res = await api.post('/auth/verificar-correo-recuperacion', { correo: emailLower });
@@ -153,12 +246,12 @@ function Login({ onLoginExitoso, onIrARegistro }) {
           cuenta = { rol: rolApi, origen: 'api' };
         }
       } catch {
-        // Sin endpoint o sin conexión: se valida con cuentas registradas
+        // Sin endpoint o sin conexión
       }
     }
 
     if (!cuenta) {
-      setErrorRecuperacion("No encontramos una cuenta de Cliente o Negocio registrada con ese correo.");
+      setErrorRecuperacion('No encontramos una cuenta de Cliente o Negocio registrada con ese correo.');
       return;
     }
 
@@ -176,12 +269,12 @@ function Login({ onLoginExitoso, onIrARegistro }) {
     setErrorRecuperacion(null);
 
     if (nuevaContrasena.length < 6) {
-      setErrorRecuperacion("La nueva contraseña debe tener al menos 6 caracteres.");
+      setErrorRecuperacion('La nueva contraseña debe tener al menos 6 caracteres.');
       return;
     }
 
     if (nuevaContrasena !== confirmarContrasena) {
-      setErrorRecuperacion("Las contraseñas no coinciden.");
+      setErrorRecuperacion('Las contraseñas no coinciden.');
       return;
     }
 
@@ -195,7 +288,7 @@ function Login({ onLoginExitoso, onIrARegistro }) {
         nuevaContrasena
       });
     } catch {
-      // Si el backend no tiene este endpoint aún, actualizamos almacenamiento local
+      // Respaldo local
     }
 
     try {
@@ -223,7 +316,7 @@ function Login({ onLoginExitoso, onIrARegistro }) {
     setGuardandoClave(false);
     setCorreo(emailLower);
     setContrasena('');
-    setAvisoExito("✅ Contraseña actualizada correctamente. Ya puedes iniciar sesión.");
+    setAvisoExito('✅ Contraseña actualizada correctamente. Ya puedes iniciar sesión.');
     cerrarRecuperacion();
   };
 
@@ -398,11 +491,11 @@ function Login({ onLoginExitoso, onIrARegistro }) {
           disabled={cargando}
           className="w-full bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-extrabold py-3.5 rounded-2xl text-xs shadow-xl shadow-purple-600/25 transition duration-300 mt-2"
         >
-          {cargando ? "Verificando..." : "Entrar a la Plataforma 🚀"}
+          {cargando ? 'Verificando...' : 'Entrar a la Plataforma 🚀'}
         </button>
       </form>
 
-      <div className="text-center pt-6 border-t border-slate-800/80 mt-6">
+      <div className="text-center pt-6 border-t border-slate-800/80 mt-6 space-y-3">
         <p className="text-xs text-slate-400">
           ¿Aún no tienes cuenta?{' '}
           <button
@@ -413,6 +506,31 @@ function Login({ onLoginExitoso, onIrARegistro }) {
             Regístrate aquí
           </button>
         </p>
+
+        <div className="pt-2 space-y-2">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDescargarApp}
+              className="flex-1 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white font-extrabold py-2.5 px-3 rounded-2xl text-xs transition cursor-pointer"
+            >
+              Descargar App
+            </button>
+            <button
+              type="button"
+              onClick={handleContinuarNavegador}
+              className="flex-1 bg-[#0b0f19] hover:bg-slate-800 text-slate-200 border border-slate-700 font-bold py-2.5 px-3 rounded-2xl text-xs transition cursor-pointer"
+            >
+              Continuar en el navegador
+            </button>
+          </div>
+
+          {avisoApp && (
+            <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-400/30 rounded-xl p-2.5">
+              {avisoApp}
+            </p>
+          )}
+        </div>
       </div>
     </div>
   );

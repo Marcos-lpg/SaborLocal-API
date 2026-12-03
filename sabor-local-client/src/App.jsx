@@ -148,6 +148,110 @@ function App() {
   const [errorRecuperacion, setErrorRecuperacion] = useState(null);
   const [guardandoClave, setGuardandoClave] = useState(false);
 
+  // Pantalla de bienvenida inicial (estilo Uber Eats) y botón de descarga PWA
+  const [mostrarBienvenidaApp, setMostrarBienvenidaApp] = useState(() => {
+    const enModoApp =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true;
+    return !enModoApp;
+  });
+  const [promptInstalacionLogin, setPromptInstalacionLogin] = useState(null);
+  const [yaInstaladaLogin, setYaInstaladaLogin] = useState(false);
+  const [esIOSLogin, setEsIOSLogin] = useState(false);
+  const [avisoAppLogin, setAvisoAppLogin] = useState(null);
+
+  useEffect(() => {
+    const enModoApp =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true;
+    setYaInstaladaLogin(enModoApp);
+    if (enModoApp) {
+      setMostrarBienvenidaApp(false);
+    }
+
+    const dispositivoIOS =
+      /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+    setEsIOSLogin(dispositivoIOS);
+
+    if (typeof navigator.getInstalledRelatedApps === 'function') {
+      navigator
+        .getInstalledRelatedApps()
+        .then((apps) => {
+          if (Array.isArray(apps) && apps.length > 0) {
+            setYaInstaladaLogin(true);
+          }
+        })
+        .catch(() => {});
+    }
+
+    const manejarBeforeInstall = (e) => {
+      e.preventDefault();
+      setPromptInstalacionLogin(e);
+    };
+
+    const manejarAppInstalada = () => {
+      setYaInstaladaLogin(true);
+      setPromptInstalacionLogin(null);
+      setAvisoAppLogin('¡SaborLocal ya está instalada en tu dispositivo!');
+    };
+
+    window.addEventListener('beforeinstallprompt', manejarBeforeInstall);
+    window.addEventListener('appinstalled', manejarAppInstalada);
+
+    return () => {
+      window.removeEventListener('beforeinstallprompt', manejarBeforeInstall);
+      window.removeEventListener('appinstalled', manejarAppInstalada);
+    };
+  }, []);
+
+  const handleDescargarAppLogin = async () => {
+    setAvisoAppLogin(null);
+
+    const enModoApp =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true;
+
+    if (enModoApp) {
+      window.location.assign(window.location.origin + '/');
+      return;
+    }
+
+    if (promptInstalacionLogin) {
+      promptInstalacionLogin.prompt();
+      const { outcome } = await promptInstalacionLogin.userChoice;
+      if (outcome === 'accepted') {
+        setYaInstaladaLogin(true);
+        setAvisoAppLogin('Instalando SaborLocal... Revisa tu pantalla de inicio o menú de aplicaciones.');
+      }
+      setPromptInstalacionLogin(null);
+      return;
+    }
+
+    if (esIOSLogin) {
+      setAvisoAppLogin(
+        'En iPhone/iPad: toca el botón "Compartir" en Safari y selecciona "Agregar a inicio".'
+      );
+      return;
+    }
+
+    if (yaInstaladaLogin) {
+      setAvisoAppLogin(
+        'Ya tienes SaborLocal instalada: ábrela desde tu pantalla de inicio o menú de aplicaciones.'
+      );
+      return;
+    }
+
+    setAvisoAppLogin(
+      'Si no aparece la ventana emergente, abre el menú del navegador (⋮) y elige "Instalar aplicación" o "Instalar y crear acceso directo".'
+    );
+  };
+
+  const handleContinuarNavegadorLogin = () => {
+    setAvisoAppLogin(null);
+    setMostrarBienvenidaApp(false);
+    setVistaAuth('login');
+  };
+
   const alternarTemaClaro = () => {
     setTemaClaro((prev) => {
       const siguiente = !prev;
@@ -942,7 +1046,7 @@ function App() {
                   Salir ✕
                 </button>
               </>
-            ) : (
+            ) : !mostrarBienvenidaApp && (
               <div className="flex items-center gap-1.5 bg-[#122332] p-1 rounded-xl border border-white/15">
                 <button
                   type="button"
@@ -991,254 +1095,346 @@ function App() {
         )}
 
         {!sesion ? (
-          <div className="max-w-md mx-auto py-8">
+          mostrarBienvenidaApp ? (
+            <div className="max-w-md mx-auto py-8">
+              <div className="neon-amber-card bg-[#0e1b26] p-8 rounded-3xl space-y-6 text-center">
+                <div className="space-y-3">
+                  <div className="relative mx-auto w-44 h-44 sm:w-48 sm:h-48 rounded-full flex items-center justify-center">
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-2 rounded-full pointer-events-none"
+                      style={{
+                        background:
+                          'radial-gradient(circle, rgba(245,158,11,0.38) 0%, rgba(234,88,12,0.16) 58%, transparent 75%)',
+                        boxShadow:
+                          '0 0 36px rgba(245, 158, 11, 0.55), 0 0 64px rgba(234, 88, 12, 0.28)'
+                      }}
+                    />
+                    <img
+                      src="/logoo.png"
+                      alt="SaborLocal"
+                      className="relative z-10 w-full h-full object-contain rounded-full"
+                      onError={(e) => {
+                        if (!e.currentTarget.dataset.fallback) {
+                          e.currentTarget.dataset.fallback = '1';
+                          e.currentTarget.src = '/logoo_2.jpeg';
+                        }
+                      }}
+                    />
+                  </div>
 
-            {vistaAuth === 'login' && modoRecuperacion && (
-              pasoRecuperacion === 'CODIGO' ? (
-                <VerificacionCodigo
-                  correo={correoRecuperacion}
-                  tipoRegistro={rolRecuperacion === 'NEGOCIO' ? 'Recuperar Negocio' : 'Recuperar Cliente'}
-                  onVerificado={handleCodigoRecuperacionVerificado}
-                  onCancelar={cerrarRecuperacion}
-                />
-              ) : (
+                  <div className="space-y-1">
+                    <span className="inline-block text-[10px] font-black uppercase tracking-widest text-amber-400">
+                      Candelaria, Campeche
+                    </span>
+                    <h1 className="text-2xl font-black text-white tracking-tight">
+                      SaborLocal
+                    </h1>
+                    <p className="text-xs text-slate-300 max-w-xs mx-auto leading-relaxed">
+                      Pide comida de tus restaurantes locales favoritos más rápido desde nuestra app o continúa en la web.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleDescargarAppLogin}
+                    className="neon-btn-orange w-full text-white font-extrabold py-3 px-4 rounded-2xl text-xs transition cursor-pointer flex items-center justify-center gap-2"
+                  >
+                    <span>📲</span>
+                    <span>Descargar App</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleContinuarNavegadorLogin}
+                    className="w-full bg-[#070e14] hover:bg-[#142534] text-slate-200 border border-white/15 font-extrabold py-3 px-4 rounded-2xl text-xs transition cursor-pointer"
+                  >
+                    Continuar en el navegador
+                  </button>
+
+                  <p className="text-[11px] font-black uppercase tracking-widest text-amber-400 pt-1">
+                    Pide local, come genial
+                  </p>
+                </div>
+
+                {avisoAppLogin && (
+                  <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-400/30 rounded-xl p-2.5 leading-relaxed">
+                    {avisoAppLogin}
+                  </p>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="max-w-md mx-auto py-8">
+
+              {vistaAuth === 'login' && modoRecuperacion && (
+                pasoRecuperacion === 'CODIGO' ? (
+                  <VerificacionCodigo
+                    correo={correoRecuperacion}
+                    tipoRegistro={rolRecuperacion === 'NEGOCIO' ? 'Recuperar Negocio' : 'Recuperar Cliente'}
+                    onVerificado={handleCodigoRecuperacionVerificado}
+                    onCancelar={cerrarRecuperacion}
+                  />
+                ) : (
+                  <div className="neon-amber-card bg-[#0e1b26] p-7 rounded-2xl space-y-5">
+                    <div className="text-center space-y-1">
+                      <div className="icon-3d-pod w-12 h-12 rounded-2xl mx-auto flex items-center justify-center text-2xl mb-2">
+                        🔑
+                      </div>
+                      <h2 className="text-xl font-black text-white">
+                        {pasoRecuperacion === 'CORREO' ? 'Olvidaste tu Contraseña' : 'Nueva Contraseña'}
+                      </h2>
+                      <p className="text-xs text-slate-400">
+                        {pasoRecuperacion === 'CORREO'
+                          ? 'Solo para Cliente y Negocio. Te mandaremos un código a tu correo.'
+                          : `Código verificado para ${correoRecuperacion}. Escribe tu nueva contraseña.`}
+                      </p>
+                    </div>
+
+                    {errorRecuperacion && (
+                      <div className="bg-red-500/15 border border-red-400/35 text-red-200 p-3 rounded-xl text-center text-xs font-semibold">
+                        {errorRecuperacion}
+                      </div>
+                    )}
+
+                    {pasoRecuperacion === 'CORREO' ? (
+                      <form onSubmit={handleSolicitarCodigoRecuperacion} className="space-y-3.5">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-300 mb-1">
+                            Correo Electrónico (Cliente o Negocio)
+                          </label>
+                          <input
+                            type="email"
+                            value={correoRecuperacion}
+                            onChange={(e) => setCorreoRecuperacion(e.target.value)}
+                            placeholder="ej. tu_correo@mail.com"
+                            required
+                            className="w-full px-3.5 py-2.5 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          className="neon-btn-orange w-full text-white font-black py-2.5 rounded-xl text-xs transition cursor-pointer"
+                        >
+                          Enviar Código al Correo ✉️
+                        </button>
+                      </form>
+                    ) : (
+                      <form onSubmit={handleGuardarNuevaContrasena} className="space-y-3.5">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-300 mb-1">Nueva Contraseña</label>
+                          <input
+                            type="password"
+                            value={nuevaContrasena}
+                            onChange={(e) => setNuevaContrasena(e.target.value)}
+                            placeholder="Mín. 6 caracteres, con mayúscula o algún carácter"
+                            required
+                            className="w-full px-3.5 py-2.5 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                          />
+                          <p className="text-[10px] text-slate-400 mt-1">
+                            Mínimo 6 caracteres y debe llevar una mayúscula o algún carácter.
+                          </p>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-300 mb-1">Confirmar Contraseña</label>
+                          <input
+                            type="password"
+                            value={confirmarContrasena}
+                            onChange={(e) => setConfirmarContrasena(e.target.value)}
+                            placeholder="Repite tu contraseña"
+                            required
+                            className="w-full px-3.5 py-2.5 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={guardandoClave}
+                          className="neon-btn-orange w-full text-white font-black py-2.5 rounded-xl text-xs transition cursor-pointer disabled:opacity-50"
+                        >
+                          {guardandoClave ? "Guardando..." : "Cambiar Contraseña ✅"}
+                        </button>
+                      </form>
+                    )}
+
+                    <div className="text-center pt-2 border-t border-white/10">
+                      <button
+                        type="button"
+                        onClick={cerrarRecuperacion}
+                        className="text-xs text-slate-400 hover:text-white underline cursor-pointer"
+                      >
+                        ← Volver a Iniciar Sesión
+                      </button>
+                    </div>
+                  </div>
+                )
+              )}
+
+              {vistaAuth === 'login' && !modoRecuperacion && (
                 <div className="neon-amber-card bg-[#0e1b26] p-7 rounded-2xl space-y-5">
                   <div className="text-center space-y-1">
                     <div className="icon-3d-pod w-12 h-12 rounded-2xl mx-auto flex items-center justify-center text-2xl mb-2">
-                      🔑
+                      🔐
                     </div>
-                    <h2 className="text-xl font-black text-white">
-                      {pasoRecuperacion === 'CORREO' ? 'Olvidaste tu Contraseña' : 'Nueva Contraseña'}
-                    </h2>
-                    <p className="text-xs text-slate-400">
-                      {pasoRecuperacion === 'CORREO'
-                        ? 'Solo para Cliente y Negocio. Te mandaremos un código a tu correo.'
-                        : `Código verificado para ${correoRecuperacion}. Escribe tu nueva contraseña.`}
-                    </p>
+                    <h2 className="text-xl font-black text-white">Iniciar Sesión</h2>
+                    <p className="text-xs text-slate-400">Ingresa a tu cuenta verificada en Sabor Local.</p>
                   </div>
 
-                  {errorRecuperacion && (
-                    <div className="bg-red-500/15 border border-red-400/35 text-red-200 p-3 rounded-xl text-center text-xs font-semibold">
-                      {errorRecuperacion}
+                  {avisoClaveCambiada && (
+                    <div className="bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 p-3 rounded-xl text-center text-xs font-semibold">
+                      {avisoClaveCambiada}
                     </div>
                   )}
 
-                  {pasoRecuperacion === 'CORREO' ? (
-                    <form onSubmit={handleSolicitarCodigoRecuperacion} className="space-y-3.5">
-                      <div>
-                        <label className="block text-xs font-bold text-slate-300 mb-1">
-                          Correo Electrónico (Cliente o Negocio)
-                        </label>
-                        <input
-                          type="email"
-                          value={correoRecuperacion}
-                          onChange={(e) => setCorreoRecuperacion(e.target.value)}
-                          placeholder="ej. tu_correo@mail.com"
-                          required
-                          className="w-full px-3.5 py-2.5 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
-                        />
-                      </div>
-                      <button
-                        type="submit"
-                        className="neon-btn-orange w-full text-white font-black py-2.5 rounded-xl text-xs transition cursor-pointer"
-                      >
-                        Enviar Código al Correo ✉️
-                      </button>
-                    </form>
-                  ) : (
-                    <form onSubmit={handleGuardarNuevaContrasena} className="space-y-3.5">
-                      <div>
-                        <label className="block text-xs font-bold text-slate-300 mb-1">Nueva Contraseña</label>
-                        <input
-                          type="password"
-                          value={nuevaContrasena}
-                          onChange={(e) => setNuevaContrasena(e.target.value)}
-                          placeholder="Mín. 6 caracteres, con mayúscula o algún carácter"
-                          required
-                          className="w-full px-3.5 py-2.5 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
-                        />
-                        <p className="text-[10px] text-slate-400 mt-1">
-                          Mínimo 6 caracteres y debe llevar una mayúscula o algún carácter.
-                        </p>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-slate-300 mb-1">Confirmar Contraseña</label>
-                        <input
-                          type="password"
-                          value={confirmarContrasena}
-                          onChange={(e) => setConfirmarContrasena(e.target.value)}
-                          placeholder="Repite tu contraseña"
-                          required
-                          className="w-full px-3.5 py-2.5 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
-                        />
-                      </div>
-                      <button
-                        type="submit"
-                        disabled={guardandoClave}
-                        className="neon-btn-orange w-full text-white font-black py-2.5 rounded-xl text-xs transition cursor-pointer disabled:opacity-50"
-                      >
-                        {guardandoClave ? "Guardando..." : "Cambiar Contraseña ✅"}
-                      </button>
-                    </form>
+                  {loginError && (
+                    <div className="bg-red-500/15 border border-red-400/35 text-red-200 p-3 rounded-xl text-center text-xs font-semibold">
+                      {loginError}
+                    </div>
                   )}
 
-                  <div className="text-center pt-2 border-t border-white/10">
+                  <form onSubmit={handleLogin} className="space-y-3.5">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-300 mb-1">Correo Electrónico</label>
+                      <input
+                        type="email"
+                        value={loginEmail}
+                        onChange={(e) => setLoginEmail(e.target.value)}
+                        placeholder="ej. tu_correo@mail.com"
+                        required
+                        className="w-full px-3.5 py-2.5 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-xs font-bold text-slate-300">Contraseña</label>
+                        <button
+                          type="button"
+                          onClick={abrirRecuperacion}
+                          className="text-[11px] font-bold text-amber-400 hover:text-amber-300 hover:underline cursor-pointer"
+                        >
+                          ¿Olvidaste tu contraseña?
+                        </button>
+                      </div>
+                      <input
+                        type="password"
+                        value={loginPassword}
+                        onChange={(e) => setLoginPassword(e.target.value)}
+                        placeholder="••••••••"
+                        required
+                        className="w-full px-3.5 py-2.5 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={cargandoLogin}
+                      className="neon-btn-orange w-full text-white font-black py-2.5 rounded-xl text-xs transition cursor-pointer"
+                    >
+                      {cargandoLogin ? "Verificando..." : "Entrar a la Plataforma"}
+                    </button>
+                  </form>
+
+                  <div className="text-center pt-2 border-t border-white/10 space-y-3">
+                    <p className="text-xs text-slate-400">
+                      ¿No tienes cuenta?{' '}
+                      <button type="button" onClick={() => setVistaAuth('elegir-registro')} className="text-amber-400 font-bold hover:underline cursor-pointer">
+                        Regístrate aquí
+                      </button>
+                    </p>
+
+                    {!yaInstaladaLogin && (
+                      <div className="space-y-2">
+                        <button
+                          type="button"
+                          onClick={handleDescargarAppLogin}
+                          className="neon-btn-orange w-full text-white font-black py-2.5 px-3 rounded-xl text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
+                        >
+                          <span>📲</span>
+                          <span>Descargar App</span>
+                        </button>
+
+                        {avisoAppLogin && (
+                          <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-400/30 rounded-xl p-2">
+                            {avisoAppLogin}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {vistaAuth === 'elegir-registro' && (
+                <div className="neon-amber-card bg-[#0e1b26] p-7 rounded-2xl space-y-5 text-center">
+                  <div className="space-y-1">
+                    <h2 className="text-xl font-black text-white">¿Cómo deseas registrarte?</h2>
+                    <p className="text-xs text-slate-400">Elige el tipo de cuenta que quieres crear en Sabor Local.</p>
+                  </div>
+
+                  <div className="space-y-2.5">
                     <button
                       type="button"
-                      onClick={cerrarRecuperacion}
-                      className="text-xs text-slate-400 hover:text-white underline cursor-pointer"
+                      onClick={() => setVistaAuth('reg-cliente')}
+                      className="w-full bg-[#070e14] hover:bg-[#142534] border border-amber-400/25 p-3.5 rounded-xl text-left transition flex items-center justify-between cursor-pointer"
                     >
-                      ← Volver a Iniciar Sesión
-                    </button>
-                  </div>
-                </div>
-              )
-            )}
-
-            {vistaAuth === 'login' && !modoRecuperacion && (
-              <div className="neon-amber-card bg-[#0e1b26] p-7 rounded-2xl space-y-5">
-                <div className="text-center space-y-1">
-                  <div className="icon-3d-pod w-12 h-12 rounded-2xl mx-auto flex items-center justify-center text-2xl mb-2">
-                    🔐
-                  </div>
-                  <h2 className="text-xl font-black text-white">Iniciar Sesión</h2>
-                  <p className="text-xs text-slate-400">Ingresa a tu cuenta verificada en Sabor Local.</p>
-                </div>
-
-                {avisoClaveCambiada && (
-                  <div className="bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 p-3 rounded-xl text-center text-xs font-semibold">
-                    {avisoClaveCambiada}
-                  </div>
-                )}
-
-                {loginError && (
-                  <div className="bg-red-500/15 border border-red-400/35 text-red-200 p-3 rounded-xl text-center text-xs font-semibold">
-                    {loginError}
-                  </div>
-                )}
-
-                <form onSubmit={handleLogin} className="space-y-3.5">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1">Correo Electrónico</label>
-                    <input
-                      type="email"
-                      value={loginEmail}
-                      onChange={(e) => setLoginEmail(e.target.value)}
-                      placeholder="ej. tu_correo@mail.com"
-                      required
-                      className="w-full px-3.5 py-2.5 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-bold text-slate-300">Contraseña</label>
-                      <button
-                        type="button"
-                        onClick={abrirRecuperacion}
-                        className="text-[11px] font-bold text-amber-400 hover:text-amber-300 hover:underline cursor-pointer"
-                      >
-                        ¿Olvidaste tu contraseña?
-                      </button>
-                    </div>
-                    <input
-                      type="password"
-                      value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="••••••••"
-                      required
-                      className="w-full px-3.5 py-2.5 bg-[#070e14] border border-white/15 rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={cargandoLogin}
-                    className="neon-btn-orange w-full text-white font-black py-2.5 rounded-xl text-xs transition cursor-pointer"
-                  >
-                    {cargandoLogin ? "Verificando..." : "Entrar a la Plataforma"}
-                  </button>
-                </form>
-
-                <div className="text-center pt-2 border-t border-white/10">
-                  <p className="text-xs text-slate-400">
-                    ¿No tienes cuenta?{' '}
-                    <button type="button" onClick={() => setVistaAuth('elegir-registro')} className="text-amber-400 font-bold hover:underline cursor-pointer">
-                      Regístrate aquí
-                    </button>
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {vistaAuth === 'elegir-registro' && (
-              <div className="neon-amber-card bg-[#0e1b26] p-7 rounded-2xl space-y-5 text-center">
-                <div className="space-y-1">
-                  <h2 className="text-xl font-black text-white">¿Cómo deseas registrarte?</h2>
-                  <p className="text-xs text-slate-400">Elige el tipo de cuenta que quieres crear en Sabor Local.</p>
-                </div>
-
-                <div className="space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setVistaAuth('reg-cliente')}
-                    className="w-full bg-[#070e14] hover:bg-[#142534] border border-amber-400/25 p-3.5 rounded-xl text-left transition flex items-center justify-between cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="icon-3d-pod w-10 h-10 rounded-xl flex items-center justify-center text-lg">👤</span>
-                      <div>
-                        <h4 className="font-bold text-white text-xs">Registrar Usuario / Cliente</h4>
-                        <p className="text-[11px] text-slate-400 mt-0.5">Explorar menús y pedir comida a domicilio.</p>
+                      <div className="flex items-center gap-3">
+                        <span className="icon-3d-pod w-10 h-10 rounded-xl flex items-center justify-center text-lg">👤</span>
+                        <div>
+                          <h4 className="font-bold text-white text-xs">Registrar Usuario / Cliente</h4>
+                          <p className="text-[11px] text-slate-400 mt-0.5">Explorar menús y pedir comida a domicilio.</p>
+                        </div>
                       </div>
-                    </div>
-                    <span className="text-amber-400 font-bold text-xs">→</span>
-                  </button>
+                      <span className="text-amber-400 font-bold text-xs">→</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setVistaAuth('reg-negocio')}
+                      className="w-full bg-[#070e14] hover:bg-[#142534] border border-amber-400/25 p-3.5 rounded-xl text-left transition flex items-center justify-between cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="icon-3d-pod w-10 h-10 rounded-xl flex items-center justify-center text-lg">🏪</span>
+                        <div>
+                          <h4 className="font-bold text-white text-xs">Registrar mi Negocio</h4>
+                          <p className="text-[11px] text-slate-400 mt-0.5">Administrar comandas, menú y ventas.</p>
+                        </div>
+                      </div>
+                      <span className="text-amber-400 font-bold text-xs">→</span>
+                    </button>
+                  </div>
 
                   <button
                     type="button"
-                    onClick={() => setVistaAuth('reg-negocio')}
-                    className="w-full bg-[#070e14] hover:bg-[#142534] border border-amber-400/25 p-3.5 rounded-xl text-left transition flex items-center justify-between cursor-pointer"
+                    onClick={() => setVistaAuth('login')}
+                    className="text-xs text-slate-400 hover:text-white underline block mx-auto cursor-pointer"
                   >
-                    <div className="flex items-center gap-3">
-                      <span className="icon-3d-pod w-10 h-10 rounded-xl flex items-center justify-center text-lg">🏪</span>
-                      <div>
-                        <h4 className="font-bold text-white text-xs">Registrar mi Negocio</h4>
-                        <p className="text-[11px] text-slate-400 mt-0.5">Administrar comandas, menú y ventas.</p>
-                      </div>
-                    </div>
-                    <span className="text-amber-400 font-bold text-xs">→</span>
+                    ← Volver al Iniciar Sesión
                   </button>
                 </div>
+              )}
 
-                <button
-                  type="button"
-                  onClick={() => setVistaAuth('login')}
-                  className="text-xs text-slate-400 hover:text-white underline block mx-auto cursor-pointer"
-                >
-                  ← Volver al Iniciar Sesión
-                </button>
-              </div>
-            )}
-
-            {vistaAuth === 'reg-cliente' && (
-              <div className="space-y-3">
-                <RegistroCliente
-                  onRegistroExitoso={() => setVistaAuth('login')}
-                  onVolver={() => setVistaAuth('elegir-registro')}
-                />
-              </div>
-            )}
-
-            {vistaAuth === 'reg-negocio' && (
-              <div className="space-y-3">
-                <RegistroRestaurante onRegistroExitoso={() => { cargarComercios(); setVistaAuth('login'); }} />
-                <div className="text-center">
-                  <button type="button" onClick={() => setVistaAuth('elegir-registro')} className="text-xs text-slate-400 hover:text-white underline cursor-pointer">
-                    ← Volver a opciones de registro
-                  </button>
+              {vistaAuth === 'reg-cliente' && (
+                <div className="space-y-3">
+                  <RegistroCliente
+                    onRegistroExitoso={() => setVistaAuth('login')}
+                    onVolver={() => setVistaAuth('elegir-registro')}
+                  />
                 </div>
-              </div>
-            )}
+              )}
 
-          </div>
+              {vistaAuth === 'reg-negocio' && (
+                <div className="space-y-3">
+                  <RegistroRestaurante onRegistroExitoso={() => { cargarComercios(); setVistaAuth('login'); }} />
+                  <div className="text-center">
+                    <button type="button" onClick={() => setVistaAuth('elegir-registro')} className="text-xs text-slate-400 hover:text-white underline cursor-pointer">
+                      ← Volver a opciones de registro
+                    </button>
+                  </div>
+                </div>
+              )}
+
+            </div>
+          )
         ) : (
 
           <>

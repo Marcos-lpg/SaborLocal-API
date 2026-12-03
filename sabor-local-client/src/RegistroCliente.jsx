@@ -1,3 +1,4 @@
+
 import { useState, useEffect, useRef } from 'react';
 import api from './ApiClient';
 import VerificacionCodigo from './VerificacionCodigo';
@@ -37,9 +38,106 @@ function RegistroCliente({ onRegistroExitoso, onVolver }) {
   const [notificacion, setNotificacion] = useState(null);
   const timerNotiRef = useRef(null);
 
+  const [promptInstalacion, setPromptInstalacion] = useState(null);
+  const [yaInstalada, setYaInstalada] = useState(false);
+  const [esIOS, setEsIOS] = useState(false);
+  const [avisoApp, setAvisoApp] = useState(null);
+
   useEffect(() => {
     return () => clearTimeout(timerNotiRef.current);
   }, []);
+
+  useEffect(() => {
+    const enModoApp =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true;
+
+    setYaInstalada(enModoApp);
+
+    const dispositivoIOS =
+      /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+    setEsIOS(dispositivoIOS);
+
+    if (typeof navigator.getInstalledRelatedApps === 'function') {
+      navigator
+        .getInstalledRelatedApps()
+        .then((apps) => {
+          if (Array.isArray(apps) && apps.length > 0) {
+            setYaInstalada(true);
+          }
+        })
+        .catch(() => {});
+    }
+
+    const manejarBeforeInstall = (e) => {
+      e.preventDefault();
+      setPromptInstalacion(e);
+    };
+
+    const manejarAppInstalada = () => {
+      setYaInstalada(true);
+      setPromptInstalacion(null);
+      setAvisoApp('¡SaborLocal ya está instalada en tu dispositivo!');
+    };
+
+    window.addEventListener('beforeinstallprompt', manejarBeforeInstall);
+    window.addEventListener('appinstalled', manejarAppInstalada);
+
+    return () => {
+      window.removeEventListener('beforeinstallprompt', manejarBeforeInstall);
+      window.removeEventListener('appinstalled', manejarAppInstalada);
+    };
+  }, []);
+
+  const handleDescargarApp = async () => {
+    setAvisoApp(null);
+
+    const enModoApp =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true;
+
+    if (enModoApp) {
+      window.location.assign(window.location.origin + '/');
+      return;
+    }
+
+    if (promptInstalacion) {
+      promptInstalacion.prompt();
+      const { outcome } = await promptInstalacion.userChoice;
+      if (outcome === 'accepted') {
+        setYaInstalada(true);
+        setAvisoApp('Instalación iniciada. Revisa tu pantalla de inicio o menú de apps.');
+      }
+      setPromptInstalacion(null);
+      return;
+    }
+
+    if (esIOS) {
+      setAvisoApp(
+        'En iPhone/iPad: toca el botón "Compartir" en Safari y selecciona "Agregar a inicio".'
+      );
+      return;
+    }
+
+    if (yaInstalada) {
+      setAvisoApp(
+        'Ya tienes SaborLocal instalada: ábrela desde tu pantalla de inicio o menú de aplicaciones.'
+      );
+      return;
+    }
+
+    setAvisoApp(
+      'Si no aparece la ventana emergente, abre el menú del navegador (⋮) y elige "Instalar aplicación" o "Instalar y crear acceso directo".'
+    );
+  };
+
+  const handleContinuarNavegador = () => {
+    setAvisoApp('Continuando en el navegador web.');
+    const inputNombre = document.querySelector('input[name="nombreCompleto"]');
+    if (inputNombre) {
+      inputNombre.focus();
+    }
+  };
 
   const mostrarNotificacion = (mensaje, tipo = 'exito') => {
     setNotificacion({ mensaje, tipo });
@@ -234,7 +332,7 @@ function RegistroCliente({ onRegistroExitoso, onVolver }) {
         </button>
       </form>
 
-      <div className="text-center pt-6 border-t border-white/10 mt-6">
+      <div className="text-center pt-6 border-t border-white/10 mt-6 space-y-3">
         <button
           type="button"
           onClick={onVolver}
@@ -242,6 +340,31 @@ function RegistroCliente({ onRegistroExitoso, onVolver }) {
         >
           ← Volver a opciones de registro
         </button>
+
+        <div className="pt-2 space-y-2">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDescargarApp}
+              className="flex-1 neon-btn-orange text-white font-extrabold py-2.5 px-3 rounded-2xl text-xs transition cursor-pointer"
+            >
+              Descargar App
+            </button>
+            <button
+              type="button"
+              onClick={handleContinuarNavegador}
+              className="flex-1 bg-[#070e14] hover:bg-slate-800 text-slate-200 border border-white/15 font-bold py-2.5 px-3 rounded-2xl text-xs transition cursor-pointer"
+            >
+              Continuar en el navegador
+            </button>
+          </div>
+
+          {avisoApp && (
+            <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-400/30 rounded-xl p-2.5">
+              {avisoApp}
+            </p>
+          )}
+        </div>
       </div>
     </div>
   );
