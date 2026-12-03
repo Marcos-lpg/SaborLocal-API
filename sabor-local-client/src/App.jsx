@@ -155,12 +155,18 @@ function App() {
       window.navigator.standalone === true;
     return !enModoApp;
   });
-  const [promptInstalacionLogin, setPromptInstalacionLogin] = useState(null);
+  const [promptInstalacionLogin, setPromptInstalacionLogin] = useState(
+    () => window.__saborLocalInstallPrompt || null
+  );
   const [yaInstaladaLogin, setYaInstaladaLogin] = useState(false);
   const [esIOSLogin, setEsIOSLogin] = useState(false);
   const [avisoAppLogin, setAvisoAppLogin] = useState(null);
 
   useEffect(() => {
+    if (window.__saborLocalInstallPrompt) {
+      setPromptInstalacionLogin(window.__saborLocalInstallPrompt);
+    }
+
     const enModoApp =
       window.matchMedia('(display-mode: standalone)').matches ||
       window.navigator.standalone === true;
@@ -186,10 +192,12 @@ function App() {
 
     const manejarBeforeInstall = (e) => {
       e.preventDefault();
+      window.__saborLocalInstallPrompt = e;
       setPromptInstalacionLogin(e);
     };
 
     const manejarAppInstalada = () => {
+      window.__saborLocalInstallPrompt = null;
       setYaInstaladaLogin(true);
       setPromptInstalacionLogin(null);
       setAvisoAppLogin('¡SaborLocal ya está instalada en tu dispositivo!');
@@ -216,13 +224,16 @@ function App() {
       return;
     }
 
-    if (promptInstalacionLogin) {
-      promptInstalacionLogin.prompt();
-      const { outcome } = await promptInstalacionLogin.userChoice;
+    const promptDisponible = promptInstalacionLogin || window.__saborLocalInstallPrompt;
+
+    if (promptDisponible) {
+      promptDisponible.prompt();
+      const { outcome } = await promptDisponible.userChoice;
       if (outcome === 'accepted') {
         setYaInstaladaLogin(true);
         setAvisoAppLogin('Instalando SaborLocal... Revisa tu pantalla de inicio o menú de aplicaciones.');
       }
+      window.__saborLocalInstallPrompt = null;
       setPromptInstalacionLogin(null);
       return;
     }
@@ -419,7 +430,7 @@ function App() {
 
       const baseUrlApi = (api?.defaults?.baseURL || 'http://localhost:5037/api').replace(/\/+$/, '');
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2000);
+      const timeoutId = setTimeout(() => controller.abort(), 7000);
 
       let lista = [];
       try {
@@ -527,7 +538,7 @@ function App() {
     cargarComercios();
     const intervalo = setInterval(() => {
       cargarComercios();
-    }, 2000);
+    }, 10000);
 
     return () => {
       window.removeEventListener('offline', manejarOfflineNavegador);
